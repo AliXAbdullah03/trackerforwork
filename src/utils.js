@@ -67,6 +67,15 @@ export function classNames(...parts) {
   return parts.filter(Boolean).join(' ');
 }
 
+export function moduleShortName(mod) {
+  const group = String(mod?.group || '').trim();
+  const name = String(mod?.name || mod?.id || '').trim();
+  if (group && name.toLowerCase().startsWith(`${group.toLowerCase()} `)) {
+    return name.slice(group.length).trim() || name;
+  }
+  return name;
+}
+
 export function parseDay(stamp) {
   if (!stamp) return null;
   const d = new Date(`${stamp}T00:00:00`);

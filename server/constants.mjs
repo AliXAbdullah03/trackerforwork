@@ -1,14 +1,80 @@
 export const MODULES = [
-  { id: 'HR', name: 'HR', scope: 'Employees, attendance, leave, payroll, contracts' },
-  { id: 'Finance', name: 'Finance', scope: 'Accounting, expenses, invoices, payments, budgets' },
-  { id: 'Procurement', name: 'Procurement', scope: 'Purchase requests, suppliers, purchase orders' },
-  { id: 'Inventory', name: 'Inventory', scope: 'Stock, assets, warehouses' },
-  { id: 'Operations', name: 'Operations', scope: 'Tasks, workflows, approvals' },
-  { id: 'Documents', name: 'Documents', scope: 'Contracts, employee files, invoices' },
-  { id: 'IT & Admin', name: 'IT & Admin', scope: 'Users, roles, permissions, audit logs' },
-  { id: 'AI', name: 'AI', scope: 'Document intelligence, reporting, assistants' },
-  { id: 'Management', name: 'Management', scope: 'Dashboards, analytics, company overview' }
+  { id: 'Tayseer Header', name: 'Tayseer Header', scope: 'Tayseer site header and navigation', group: 'Tayseer' },
+  { id: 'Tayseer Master landing page', name: 'Tayseer Master landing page', scope: 'Tayseer master landing page', group: 'Tayseer' },
+  { id: 'Tayseer HR', name: 'Tayseer HR', scope: 'Employees, attendance, leave, payroll, contracts', group: 'Tayseer' },
+  { id: 'Tayseer Finance', name: 'Tayseer Finance', scope: 'Accounting, expenses, invoices, payments, budgets', group: 'Tayseer' },
+  { id: 'Tayseer Procurement', name: 'Tayseer Procurement', scope: 'Purchase requests, suppliers, purchase orders', group: 'Tayseer' },
+  { id: 'Tayseer Inventory', name: 'Tayseer Inventory', scope: 'Stock, assets, warehouses', group: 'Tayseer' },
+  { id: 'Tayseer Operations', name: 'Tayseer Operations', scope: 'Tasks, workflows, approvals', group: 'Tayseer' },
+  { id: 'Tayseer Documents', name: 'Tayseer Documents', scope: 'Contracts, employee files, invoices', group: 'Tayseer' },
+  { id: 'Tayseer IT & Admin', name: 'Tayseer IT & Admin', scope: 'Users, roles, permissions, audit logs', group: 'Tayseer' },
+  { id: 'Tayseer AI', name: 'Tayseer AI', scope: 'Document intelligence, reporting, assistants', group: 'Tayseer' },
+  { id: 'Tayseer Management', name: 'Tayseer Management', scope: 'Dashboards, analytics, company overview', group: 'Tayseer' }
 ];
+
+const LEGACY_MODULES = {
+  HR: 'Tayseer HR',
+  Finance: 'Tayseer Finance',
+  Procurement: 'Tayseer Procurement',
+  Inventory: 'Tayseer Inventory',
+  Operations: 'Tayseer Operations',
+  Documents: 'Tayseer Documents',
+  'IT & Admin': 'Tayseer IT & Admin',
+  AI: 'Tayseer AI',
+  Management: 'Tayseer Management'
+};
+
+export function canonicalModule(value) {
+  const name = String(value || '').trim();
+  return LEGACY_MODULES[name] || name;
+}
+
+export function isKnownModule(value, modules = MODULES) {
+  return modules.some((mod) => mod.id === canonicalModule(value));
+}
+
+export const PROJECT_STATUSES = ['Planning', 'Active', 'On Hold', 'Completed'];
+
+export function moduleIdFor(projectName, moduleName) {
+  const project = String(projectName || '').trim();
+  const name = String(moduleName || '').trim();
+  if (!name) return '';
+  if (name.toLowerCase() === project.toLowerCase() || name.toLowerCase().startsWith(`${project.toLowerCase()} `)) {
+    return name;
+  }
+  return `${project} ${name}`;
+}
+
+export function flattenModules(projects) {
+  return (projects || []).flatMap((project) =>
+    (project.modules || []).map((mod) => ({
+      id: mod.id,
+      name: mod.name || mod.id,
+      scope: mod.scope || '',
+      group: project.name,
+      projectId: project.id
+    }))
+  );
+}
+
+export function seedProjects() {
+  const stamp = new Date().toISOString();
+  return [
+    {
+      id: 'tayseer',
+      name: 'Tayseer',
+      client: 'Tayseer',
+      description: 'Tayseer website and operating modules currently in delivery.',
+      status: 'Active',
+      startDate: stamp.slice(0, 10),
+      dueDate: '',
+      owner: 'Both',
+      modules: MODULES.map(({ group, ...mod }) => mod),
+      createdAt: stamp,
+      updatedAt: stamp
+    }
+  ];
+}
 
 export const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
 export const TASK_STATUSES = ['Not Started', 'In Progress', 'Blocked', 'Under Review', 'On Hold', 'Completed'];

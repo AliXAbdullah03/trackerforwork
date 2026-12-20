@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MongoClient } from 'mongodb';
-import { USERS } from './constants.mjs';
+import { USERS, canonicalModule, seedProjects } from './constants.mjs';
 
 dns.setServers(['8.8.8.8', '1.1.1.1']);
 
@@ -91,6 +91,11 @@ export async function connectDb() {
   await dbHandle.collection('users').createIndex({ username: 1 }, { unique: true });
   await dbHandle.collection('tasks').createIndex({ taskId: 1 }, { unique: true });
   await dbHandle.collection('updates').createIndex({ updateId: 1 }, { unique: true });
+  await dbHandle.collection('projects').createIndex({ name: 1 }, { unique: true });
+  const projectCount = await dbHandle.collection('projects').countDocuments();
+  if (!projectCount) {
+    await replaceAll(dbHandle.collection('projects'), seedProjects());
+  }
   const userCount = await dbHandle.collection('users').countDocuments();
   if (!userCount) {
     await replaceAll(dbHandle.collection('users'), seededUsers());
@@ -105,7 +110,7 @@ export async function connectDb() {
 
 async function readDb() {
   const db = await connectDb();
-  const [users, authSessions, tasks, sessionsLog, updates, activity, messages, countersDoc] = await Promise.all([
+  const [users, authSessions, tasks, sessionsLog, updates, activity, messages, projects, countersDoc] = await Promise.all([
     db.collection('users').find().toArray(),
     db.collection('authSessions').find().toArray(),
     db.collection('tasks').find().toArray(),
@@ -113,6 +118,7 @@ async function readDb() {
     db.collection('updates').find().toArray(),
     db.collection('activity').find().sort({ at: -1 }).toArray(),
     db.collection('messages').find().sort({ at: 1 }).toArray(),
+    db.collection('projects').find().toArray(),
     db.collection('meta').findOne({ _id: 'counters' })
   ]);
 
@@ -124,11 +130,12 @@ async function readDb() {
   return {
     users: users.map(stripMongo),
     sessions,
-    tasks: tasks.map(stripMongo),
+    tasks: tasks.map((task) => ({ ...stripMongo(task), module: canonicalModule(task.module) })),
     sessionsLog: sessionsLog.map(stripMongo),
-    updates: updates.map(stripMongo),
+    updates: updates.map((update) => ({ ...stripMongo(update), module: canonicalModule(update.module) })),
     activity: activity.map(stripMongo),
     messages: messages.map(stripMongo),
+    projects: (projects.length ? projects : seedProjects()).map(stripMongo),
     counters: {
       A: countersDoc?.A || 0,
       I: countersDoc?.I || 0,
@@ -152,6 +159,7 @@ async function writeDb(state) {
     replaceAll(db.collection('updates'), state.updates || []),
     replaceAll(db.collection('activity'), (state.activity || []).slice(0, 400)),
     replaceAll(db.collection('messages'), (state.messages || []).slice(-400)),
+    replaceAll(db.collection('projects'), state.projects || []),
     db.collection('meta').updateOne(
       { _id: 'counters' },
       { $set: { A: state.counters?.A || 0, I: state.counters?.I || 0, SYS: state.counters?.SYS || 0 } },

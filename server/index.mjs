@@ -7,11 +7,15 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   ACTION_TYPES,
-  MODULES,
+  PROJECT_STATUSES,
+  UPDATE_OWNERS,
+  canonicalModule,
+  flattenModules,
+  isKnownModule,
+  moduleIdFor,
   PRIORITIES,
   SHEET_URL,
   TASK_STATUSES,
-  UPDATE_OWNERS,
   UPDATE_STATUSES,
   UPDATE_TYPES,
   USERS
@@ -163,7 +167,9 @@ app.get('/api/meta', async (_req, res, next) => {
     }));
     res.json({
     users,
-    modules: MODULES,
+    modules: flattenModules(db.projects?.length ? db.projects : []),
+    projects: db.projects || [],
+    projectStatuses: PROJECT_STATUSES,
     priorities: PRIORITIES,
     statuses: TASK_STATUSES,
     actionTypes: ACTION_TYPES,
@@ -311,7 +317,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     };
   }
 
-  const moduleStats = MODULES.map((mod) => {
+  const moduleStats = flattenModules(db.projects).map((mod) => {
     const modTasks = tasks.filter((t) => t.module === mod.id);
     const openTasks = modTasks.filter(isOpenTask);
     return {
@@ -351,7 +357,8 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
         .slice(0, 15),
       attentionUpdates: attention.slice(0, 8)
     },
-    modules: moduleStats
+    modules: moduleStats,
+    projects: db.projects || []
   });
 });
 
@@ -361,10 +368,10 @@ app.post('/api/tasks', requireAuth, async (req, res, next) => {
     if (!String(body.title || '').trim()) {
       return res.status(400).json({ error: 'Task / deliverable is required.' });
     }
-    if (!MODULES.some((m) => m.id === body.module)) {
+    const db = req.db;
+    if (!isKnownModule(body.module, flattenModules(db.projects))) {
       return res.status(400).json({ error: 'Choose a system / module.' });
     }
-    const db = req.db;
     const ownerId = body.ownerId && db.users.some((u) => u.id === body.ownerId) ? body.ownerId : req.user.id;
     const owner = db.users.find((u) => u.id === ownerId);
     const task = {
@@ -373,7 +380,7 @@ app.post('/api/tasks', requireAuth, async (req, res, next) => {
       ownerId,
       ownerName: owner.name,
       title: String(body.title).trim(),
-      module: body.module,
+      module: canonicalModule(body.module),
       priority: PRIORITIES.includes(body.priority) ? body.priority : 'Medium',
       status: TASK_STATUSES.includes(body.status) ? body.status : 'Not Started',
       startDate: body.startDate || todayStamp(),
@@ -419,6 +426,12 @@ app.patch('/api/tasks/:id', requireAuth, async (req, res, next) => {
     if (body.status === 'Completed' && previousStatus !== 'Completed') {
       const closeout = readCloseout(body);
       if (closeout.error) return res.status(400).json({ error: closeout.error });
+    }
+    if (body.module !== undefined) {
+      if (!isKnownModule(body.module, flattenModules(req.db.projects))) {
+        return res.status(400).json({ error: 'Choose a system / module.' });
+      }
+      body.module = canonicalModule(body.module);
     }
     const fields = [
       'title',
@@ -720,15 +733,15 @@ app.post('/api/updates', requireAuth, async (req, res, next) => {
     if (!String(body.change || '').trim()) {
       return res.status(400).json({ error: 'Describe the update / change made.' });
     }
-    if (!MODULES.some((m) => m.id === body.module)) {
+    const db = req.db;
+    if (!isKnownModule(body.module, flattenModules(db.projects))) {
       return res.status(400).json({ error: 'Choose a system / module.' });
     }
-    const db = req.db;
     const update = {
       id: crypto.randomUUID(),
       updateId: nextUpdateId(db),
       date: body.date || todayStamp(),
-      module: body.module,
+      module: canonicalModule(body.module),
       change: String(body.change).trim(),
       reason: String(body.reason || '').trim(),
       affectedTaskIds: String(body.affectedTaskIds || '').trim(),
@@ -764,6 +777,12 @@ app.patch('/api/updates/:id', requireAuth, async (req, res, next) => {
     const update = db.updates.find((u) => u.id === req.params.id);
     if (!update) return res.status(404).json({ error: 'System update not found.' });
     const body = req.body || {};
+    if (body.module !== undefined) {
+      if (!isKnownModule(body.module, flattenModules(req.db.projects))) {
+        return res.status(400).json({ error: 'Choose a system / module.' });
+      }
+      body.module = canonicalModule(body.module);
+    }
     const fields = [
       'date',
       'module',
@@ -804,6 +823,216 @@ app.post('/api/updates/:id/ack', requireAuth, async (req, res, next) => {
     });
     await saveDb(db);
     res.json({ update });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function readProjectBody(body, projects, currentId = null) {
+  const name = String(body.name || '').trim();
+  const client = String(body.client || '').trim();
+  const description = String(body.description || '').trim();
+  const status = String(body.status || '').trim();
+  const startDate = String(body.startDate || '').trim();
+  const dueDate = String(body.dueDate || '').trim();
+  const owner = String(body.owner || '').trim();
+  if (name.length < 2 || name.length > 60) return { error: 'Enter a project name between 2 and 60 characters.' };
+  if (projects.some((project) => project.id !== currentId && project.name.toLowerCase() === name.toLowerCase())) {
+    return { error: 'That project name is already in use.' };
+  }
+  if (client.length < 2) return { error: 'Enter the client or organisation.' };
+  if (description.length < 8) return { error: 'Describe the project scope.' };
+  if (!PROJECT_STATUSES.includes(status)) return { error: 'Choose a project status.' };
+  if (!startDate) return { error: 'Enter the project start date.' };
+  if (!dueDate && !currentId) return { error: 'Enter the project target date.' };
+  if (dueDate && dueDate < startDate) return { error: 'Target date must be on or after the start date.' };
+  if (!UPDATE_OWNERS.includes(owner)) return { error: 'Choose the project owner.' };
+  return { name, client, description, status, startDate, dueDate, owner };
+}
+
+function readModules(body, projectName, existing = []) {
+  const rows = Array.isArray(body.modules) ? body.modules : [];
+  const modules = [];
+  const seen = new Set(existing.map((mod) => mod.id.toLowerCase()));
+  for (const row of rows) {
+    const rawName = String(row?.name || '').trim();
+    const scope = String(row?.scope || '').trim();
+    if (!rawName && !scope) continue;
+    if (rawName.length < 2) return { error: 'Each module needs a name.' };
+    if (scope.length < 4) return { error: 'Each module needs a short scope.' };
+    const id = moduleIdFor(projectName, rawName);
+    if (seen.has(id.toLowerCase())) return { error: `Module ${id} is already on this project.` };
+    seen.add(id.toLowerCase());
+    modules.push({ id, name: id, scope });
+  }
+  if (!existing.length && !modules.length) return { error: 'Add at least one module for this project.' };
+  return { modules };
+}
+
+app.post('/api/projects', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    if (!Array.isArray(db.projects)) db.projects = [];
+    const parsed = readProjectBody(req.body || {}, db.projects);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const moduleResult = readModules(req.body || {}, parsed.name);
+    if (moduleResult.error) return res.status(400).json({ error: moduleResult.error });
+    const taken = new Set(flattenModules(db.projects).map((mod) => mod.id.toLowerCase()));
+    if (moduleResult.modules.some((mod) => taken.has(mod.id.toLowerCase()))) {
+      return res.status(400).json({ error: 'One of those module names is already used by another project.' });
+    }
+    const stamp = nowIso();
+    const project = {
+      id: crypto.randomUUID(),
+      ...parsed,
+      modules: moduleResult.modules,
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+    db.projects.push(project);
+    addActivity(db, {
+      type: 'project_created',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} added project ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ project });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/projects/:id', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const project = (db.projects || []).find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const parsed = readProjectBody({ ...project, ...(req.body || {}) }, db.projects, project.id);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    Object.assign(project, parsed, { updatedAt: nowIso() });
+    addActivity(db, {
+      type: 'project_updated',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} updated project ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ project });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/projects/:id/modules', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const project = (db.projects || []).find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const moduleResult = readModules({ modules: [req.body || {}] }, project.name, project.modules || []);
+    if (moduleResult.error) return res.status(400).json({ error: moduleResult.error });
+    if (!moduleResult.modules.length) return res.status(400).json({ error: 'Add a module name and scope.' });
+    const taken = new Set(flattenModules(db.projects).map((mod) => mod.id.toLowerCase()));
+    if (moduleResult.modules.some((mod) => taken.has(mod.id.toLowerCase()))) {
+      return res.status(400).json({ error: 'That module name is already used.' });
+    }
+    project.modules = [...(project.modules || []), ...moduleResult.modules];
+    project.updatedAt = nowIso();
+    addActivity(db, {
+      type: 'project_module',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} added ${moduleResult.modules[0].name} to ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ project });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function moduleDisplayName(projectName, mod) {
+  const group = String(projectName || '').trim();
+  const name = String(mod?.name || mod?.id || '').trim();
+  if (group && name.toLowerCase().startsWith(`${group.toLowerCase()} `)) {
+    return name.slice(group.length).trim() || name;
+  }
+  return name;
+}
+
+app.patch('/api/projects/:id/modules/:moduleId', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const project = (db.projects || []).find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const moduleId = decodeURIComponent(req.params.moduleId);
+    const mod = (project.modules || []).find((item) => item.id === moduleId);
+    if (!mod) return res.status(404).json({ error: 'Module not found.' });
+    const name = String(req.body?.name || '').trim();
+    const scope = String(req.body?.scope || '').trim();
+    if (name.length < 2) return res.status(400).json({ error: 'Each module needs a name.' });
+    if (scope.length < 4) return res.status(400).json({ error: 'Each module needs a short scope.' });
+    const clash = (project.modules || []).some((item) => item.id !== mod.id && moduleDisplayName(project.name, item).toLowerCase() === name.toLowerCase());
+    if (clash) return res.status(400).json({ error: 'That module name is already on this project.' });
+    mod.name = name;
+    mod.scope = scope;
+    project.updatedAt = nowIso();
+    addActivity(db, {
+      type: 'project_module_updated',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} updated ${name} on ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ project });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/projects/:id/modules/:moduleId', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const project = (db.projects || []).find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const moduleId = decodeURIComponent(req.params.moduleId);
+    const mod = (project.modules || []).find((item) => item.id === moduleId);
+    if (!mod) return res.status(404).json({ error: 'Module not found.' });
+    if ((project.modules || []).length < 2) return res.status(400).json({ error: 'Keep at least one module on the project.' });
+    const inUse = db.tasks.some((task) => task.module === mod.id) || db.updates.some((update) => update.module === mod.id);
+    if (inUse) return res.status(400).json({ error: 'Move or finish the module tasks and updates before removing it.' });
+    project.modules = project.modules.filter((item) => item.id !== mod.id);
+    project.updatedAt = nowIso();
+    addActivity(db, {
+      type: 'project_module_deleted',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} removed ${moduleDisplayName(project.name, mod)} from ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ project });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/projects/:id', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const project = (db.projects || []).find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const moduleIds = new Set((project.modules || []).map((mod) => mod.id));
+    const inUse = db.tasks.some((task) => moduleIds.has(task.module)) || db.updates.some((update) => moduleIds.has(update.module));
+    if (inUse) return res.status(400).json({ error: 'Move or finish the project tasks and updates before removing it.' });
+    db.projects = db.projects.filter((item) => item.id !== project.id);
+    addActivity(db, {
+      type: 'project_deleted',
+      userId: req.user.id,
+      userName: req.user.name,
+      message: `${req.user.shortName} removed project ${project.name}`
+    });
+    await saveDb(db);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

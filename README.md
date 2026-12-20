@@ -27,7 +27,7 @@ Change the password in **Settings** after the first login.
 - Automatic task IDs (`A-001`, `I-001`)
 - Per-task timer: start, stop, session notes, manual time
 - Dashboard counts for open, urgent, overdue, blocked, and updates awaiting acknowledgement
-- Module pages for HR, Finance, Procurement, Inventory, Operations, Documents, IT & Admin, AI, and Management
+- Module pages under Tayseer: Header, Master landing page, HR, Finance, Procurement, Inventory, Operations, Documents, IT & Admin, AI, and Management
 - System update register with acknowledgement
 - Time report and CSV export
 
