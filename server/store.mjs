@@ -26,8 +26,13 @@ function loadEnvFile() {
 
 loadEnvFile();
 
-const MONGODB_URI = process.env.MONGODB_URI;
-const MONGODB_DB = process.env.MONGODB_DB || 'work_tracker';
+function mongoUri() {
+  return process.env.MONGODB_URI;
+}
+
+function mongoDbName() {
+  return process.env.MONGODB_DB || 'work_tracker';
+}
 
 let client;
 let dbHandle;
@@ -76,12 +81,13 @@ async function replaceAll(collection, docs, idField = 'id') {
 
 export async function connectDb() {
   if (dbHandle) return dbHandle;
-  if (!MONGODB_URI) {
-    throw new Error('MONGODB_URI is missing. Add it to the .env file.');
+  const uri = mongoUri();
+  if (!uri) {
+    throw new Error('MONGODB_URI is missing. Add it to the environment.');
   }
-  client = new MongoClient(MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
+  client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000 });
   await client.connect();
-  dbHandle = client.db(MONGODB_DB);
+  dbHandle = client.db(mongoDbName());
   await dbHandle.collection('users').createIndex({ username: 1 }, { unique: true });
   await dbHandle.collection('tasks').createIndex({ taskId: 1 }, { unique: true });
   await dbHandle.collection('updates').createIndex({ updateId: 1 }, { unique: true });

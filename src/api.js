@@ -6,7 +6,14 @@ async function request(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined
   });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('The tracker API is unavailable. Start the server, then sign in again.');
+    }
+  }
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }

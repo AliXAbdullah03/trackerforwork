@@ -191,6 +191,7 @@ app.post('/api/login', async (req, res, next) => {
     res.cookie('tracker_session', token, {
       httpOnly: true,
       sameSite: 'lax',
+      secure: Boolean(process.env.VERCEL),
       maxAge: 1000 * 60 * 60 * 24 * 30
     });
     res.json({ user: publicUser(user) });
@@ -904,20 +905,26 @@ app.use((err, _req, res, _next) => {
 });
 
 const dist = path.join(__dirname, '..', 'dist');
-if (fs.existsSync(dist)) {
+if (fs.existsSync(dist) && !process.env.VERCEL) {
   app.use(express.static(dist));
   app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
-try {
-  await connectDb();
-  await loadDb();
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Work tracker API running on http://localhost:${PORT}`);
-    console.log('MongoDB connected');
-  });
-} catch (err) {
-  console.error('Could not connect to MongoDB.');
-  console.error(err.message);
-  process.exit(1);
+const launchedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (launchedDirectly) {
+  try {
+    await connectDb();
+    await loadDb();
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Work tracker API running on http://localhost:${PORT}`);
+      console.log('MongoDB connected');
+    });
+  } catch (err) {
+    console.error('Could not connect to MongoDB.');
+    console.error(err.message);
+    process.exit(1);
+  }
 }
+
+export default app;
