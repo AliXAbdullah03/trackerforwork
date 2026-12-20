@@ -86,6 +86,57 @@ function stopTimer(db, session, note) {
   if (note) session.note = note;
 }
 
+function ensureWorkLog(task) {
+  if (!Array.isArray(task.workLog)) task.workLog = [];
+}
+
+function appendRemarks(task, line) {
+  task.remarks = task.remarks ? `${task.remarks}\n${line}` : line;
+}
+
+function readCloseout(body = {}) {
+  const did = String(body.did || '').trim();
+  const achieved = String(body.achieved || '').trim();
+  const impact = String(body.impact || '').trim();
+  if (!did || !achieved || !impact) {
+    return { error: 'Finish remarks are required: what you did, what was achieved, and what it will do.' };
+  }
+  return { did, achieved, impact };
+}
+
+function recordWorkUpdate(task, user, text) {
+  ensureWorkLog(task);
+  task.workLog.unshift({
+    id: crypto.randomUUID(),
+    at: nowIso(),
+    userId: user.id,
+    userName: user.name,
+    kind: 'update',
+    text
+  });
+  appendRemarks(task, `${todayStamp()} · ${user.shortName}: ${text}`);
+}
+
+function recordCloseout(task, user, closeout, durationMs = 0) {
+  ensureWorkLog(task);
+  task.workLog.unshift({
+    id: crypto.randomUUID(),
+    at: nowIso(),
+    userId: user.id,
+    userName: user.name,
+    kind: 'closeout',
+    did: closeout.did,
+    achieved: closeout.achieved,
+    impact: closeout.impact,
+    durationMs
+  });
+  const timeBit = durationMs ? ` (${formatDuration(durationMs)})` : '';
+  const stamp = `${todayStamp()} · ${user.shortName}${timeBit}`;
+  appendRemarks(task, `${stamp} — Did: ${closeout.did}`);
+  appendRemarks(task, `${stamp} — Achieved: ${closeout.achieved}`);
+  appendRemarks(task, `${stamp} — What it will do: ${closeout.impact}`);
+}
+
 function startOfDay(date = new Date()) {
   const d = new Date(date);
   d.setHours(0, 0, 0, 0);
@@ -100,15 +151,18 @@ function startOfWeek(date = new Date()) {
   return d.getTime();
 }
 
-app.get('/api/meta', (_req, res) => {
-  res.json({
-    users: USERS.map((u) => ({
+app.get('/api/meta', async (_req, res, next) => {
+  try {
+    const db = await loadDb();
+    const users = (db.users.length ? db.users : USERS).map((u) => ({
       id: u.id,
       username: u.username,
       name: u.name,
       shortName: u.shortName,
       initials: u.initials
-    })),
+    }));
+    res.json({
+    users,
     modules: MODULES,
     priorities: PRIORITIES,
     statuses: TASK_STATUSES,
@@ -117,7 +171,10 @@ app.get('/api/meta', (_req, res) => {
     updateTypes: UPDATE_TYPES,
     updateOwners: UPDATE_OWNERS,
     sheetUrl: SHEET_URL
-  });
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.post('/api/login', async (req, res, next) => {
@@ -185,6 +242,39 @@ app.post('/api/password', requireAuth, async (req, res, next) => {
   }
 });
 
+app.patch('/api/profile', requireAuth, async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (name.length < 2 || name.length > 40) {
+      return res.status(400).json({ error: 'Enter a profile name between 2 and 40 characters.' });
+    }
+    const parts = name.split(/\s+/).filter(Boolean);
+    const previousName = req.user.name;
+    req.user.name = name;
+    req.user.shortName = parts[0];
+    req.user.initials = parts.slice(0, 2).map((part) => part[0].toUpperCase()).join('') || req.user.initials;
+    for (const task of req.db.tasks) {
+      if (task.ownerId === req.user.id) task.ownerName = name;
+    }
+    for (const session of req.db.sessionsLog) {
+      if (session.userId === req.user.id) session.userName = name;
+    }
+    for (const message of req.db.messages || []) {
+      if (message.fromId === req.user.id) message.fromName = name;
+    }
+    addActivity(req.db, {
+      type: 'profile',
+      userId: req.user.id,
+      userName: name,
+      message: `${req.user.shortName} updated the profile name from ${previousName} to ${name}`
+    });
+    await saveDb(req.db);
+    res.json({ user: publicUser(req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/bootstrap', requireAuth, (req, res) => {
   const db = req.db;
   const now = Date.now();
@@ -193,6 +283,9 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
   const open = tasks.filter(isOpenTask);
   const myOpen = open.filter((t) => t.ownerId === req.user.id);
   const updates = [...db.updates].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const messages = [...(db.messages || [])].sort((a, b) => new Date(a.at) - new Date(b.at)).slice(-120);
+  const chatReadAt = req.user.chatReadAt ? new Date(req.user.chatReadAt).getTime() : 0;
+  const unreadChat = messages.filter((message) => message.fromId !== req.user.id && new Date(message.at).getTime() > chatReadAt).length;
   const awaiting = updates.filter((u) => u.status === 'Needs Acknowledgement');
   const attention = updates.filter(updateNeedsAttention);
   const timers = {};
@@ -237,6 +330,8 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     users: db.users.map(publicUser),
     tasks,
     updates,
+    messages,
+    unreadChat,
     activity: db.activity.slice(0, 80),
     timers,
     hours,
@@ -286,6 +381,7 @@ app.post('/api/tasks', requireAuth, async (req, res, next) => {
       urgent: body.urgent === 'Yes' ? 'Yes' : 'No',
       blocked: String(body.blocked || '').trim(),
       remarks: String(body.remarks || '').trim(),
+      workLog: [],
       nextAction: String(body.nextAction || '').trim(),
       actionType: ACTION_TYPES.includes(body.actionType) ? body.actionType : 'Started',
       estimateHours: Number(body.estimateHours) > 0 ? Number(body.estimateHours) : 0,
@@ -315,6 +411,14 @@ app.patch('/api/tasks/:id', requireAuth, async (req, res, next) => {
     const task = db.tasks.find((t) => t.id === req.params.id);
     if (!task) return res.status(404).json({ error: 'Task not found.' });
     const body = req.body || {};
+    if (body.status !== undefined && !TASK_STATUSES.includes(body.status)) {
+      return res.status(400).json({ error: 'Invalid status.' });
+    }
+    const previousStatus = task.status;
+    if (body.status === 'Completed' && previousStatus !== 'Completed') {
+      const closeout = readCloseout(body);
+      if (closeout.error) return res.status(400).json({ error: closeout.error });
+    }
     const fields = [
       'title',
       'module',
@@ -339,18 +443,26 @@ app.patch('/api/tasks/:id', requireAuth, async (req, res, next) => {
     }
     task.lastUpdated = todayStamp();
     task.updatedAt = nowIso();
-    if (task.status === 'Completed') {
+    if (task.status === 'Completed' && previousStatus !== 'Completed') {
+      const closeout = readCloseout(body);
       const running = db.sessionsLog.find((s) => s.taskId === task.id && !s.endedAt);
-      if (running) stopTimer(db, running, 'Stopped because the task was marked completed.');
-      task.actionType = task.actionType || 'Completed';
+      if (running) {
+        stopTimer(db, running, closeout.did);
+      }
+      recordCloseout(task, req.user, closeout, running?.durationMs || 0);
+      task.actionType = 'Completed';
+      task.nextAction = String(body.nextAction || task.nextAction || '').trim();
     }
     addActivity(db, {
-      type: 'task_updated',
+      type: previousStatus !== task.status ? 'task_status' : 'task_updated',
       userId: req.user.id,
       userName: req.user.name,
       taskId: task.id,
       taskCode: task.taskId,
-      message: `${req.user.shortName} updated ${task.taskId}`
+      message:
+        previousStatus !== task.status
+          ? `${req.user.shortName} moved ${task.taskId} from ${previousStatus} to ${task.status}`
+          : `${req.user.shortName} updated ${task.taskId}`
     });
     await saveDb(db);
     res.json({ task: enrichTask(db, task) });
@@ -385,9 +497,8 @@ app.post('/api/tasks/:id/notes', requireAuth, async (req, res, next) => {
     const task = db.tasks.find((t) => t.id === req.params.id);
     if (!task) return res.status(404).json({ error: 'Task not found.' });
     const note = String(req.body?.note || '').trim();
-    if (!note) return res.status(400).json({ error: 'Write a work note first.' });
-    const stamp = `${todayStamp()} · ${req.user.shortName}: ${note}`;
-    task.remarks = task.remarks ? `${task.remarks}\n${stamp}` : stamp;
+    if (!note) return res.status(400).json({ error: 'Write a work update first.' });
+    recordWorkUpdate(task, req.user, note);
     task.lastUpdated = todayStamp();
     task.updatedAt = nowIso();
     if (req.body.actionType && ACTION_TYPES.includes(req.body.actionType)) {
@@ -422,7 +533,11 @@ app.post('/api/tasks/:id/timer/start', requireAuth, async (req, res, next) => {
     if (current && current.taskId === task.id) {
       return res.json({ timer: current, task: enrichTask(db, task) });
     }
-    if (current) stopTimer(db, current, 'Switched to another task.');
+    if (current) {
+      return res.status(400).json({
+        error: `Finish the work session on ${current.taskCode} before starting another timer.`
+      });
+    }
     const session = {
       id: crypto.randomUUID(),
       taskId: task.id,
@@ -460,23 +575,22 @@ app.post('/api/timer/stop', requireAuth, async (req, res, next) => {
     const db = req.db;
     const current = runningTimerFor(db, req.user.id);
     if (!current) return res.status(400).json({ error: 'No timer is running.' });
-    const note = String(req.body?.note || '').trim();
-    stopTimer(db, current, note);
+    const closeout = readCloseout(req.body);
+    if (closeout.error) return res.status(400).json({ error: closeout.error });
+    stopTimer(db, current, closeout.did);
     const task = db.tasks.find((t) => t.id === current.taskId);
     if (task) {
+      recordCloseout(task, req.user, closeout, current.durationMs);
       task.lastUpdated = todayStamp();
       task.updatedAt = nowIso();
-      if (note) {
-        const stamp = `${todayStamp()} · ${req.user.shortName} (${formatDuration(current.durationMs)}): ${note}`;
-        task.remarks = task.remarks ? `${task.remarks}\n${stamp}` : stamp;
-      }
-      if (req.body?.nextAction) task.nextAction = String(req.body.nextAction);
+      if (req.body?.nextAction !== undefined) task.nextAction = String(req.body.nextAction).trim();
       if (req.body?.actionType && ACTION_TYPES.includes(req.body.actionType)) {
         task.actionType = req.body.actionType;
       }
       if (req.body?.status && TASK_STATUSES.includes(req.body.status)) {
         task.status = req.body.status;
       }
+      if (task.status === 'Completed') task.actionType = 'Completed';
     }
     addActivity(db, {
       type: 'timer_stop',
@@ -484,10 +598,53 @@ app.post('/api/timer/stop', requireAuth, async (req, res, next) => {
       userName: req.user.name,
       taskId: current.taskId,
       taskCode: current.taskCode,
-      message: `${req.user.shortName} logged ${formatDuration(current.durationMs)} on ${current.taskCode}`
+      message: `${req.user.shortName} finished ${formatDuration(current.durationMs)} on ${current.taskCode}`
     });
     await saveDb(db);
     res.json({ timer: current, task: task ? enrichTask(db, task) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/tasks/:id/finish', requireAuth, async (req, res, next) => {
+  try {
+    const db = req.db;
+    const task = db.tasks.find((t) => t.id === req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+    const closeout = readCloseout(req.body);
+    if (closeout.error) return res.status(400).json({ error: closeout.error });
+    const current = runningTimerFor(db, req.user.id);
+    if (current && current.taskId !== task.id) {
+      return res.status(400).json({
+        error: `Finish the work session on ${current.taskCode} before closing another task.`
+      });
+    }
+    let durationMs = 0;
+    if (current && current.taskId === task.id) {
+      stopTimer(db, current, closeout.did);
+      durationMs = current.durationMs;
+    }
+    recordCloseout(task, req.user, closeout, durationMs);
+    if (req.body?.nextAction !== undefined) task.nextAction = String(req.body.nextAction).trim();
+    if (req.body?.status && TASK_STATUSES.includes(req.body.status)) task.status = req.body.status;
+    if (task.status === 'Completed') task.actionType = 'Completed';
+    else if (req.body?.actionType && ACTION_TYPES.includes(req.body.actionType)) task.actionType = req.body.actionType;
+    task.lastUpdated = todayStamp();
+    task.updatedAt = nowIso();
+    addActivity(db, {
+      type: task.status === 'Completed' ? 'task_status' : 'timer_stop',
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: task.id,
+      taskCode: task.taskId,
+      message:
+        task.status === 'Completed'
+          ? `${req.user.shortName} completed ${task.taskId}`
+          : `${req.user.shortName} finished work on ${task.taskId}`
+    });
+    await saveDb(db);
+    res.json({ task: enrichTask(db, task) });
   } catch (err) {
     next(err);
   }
@@ -646,6 +803,39 @@ app.post('/api/updates/:id/ack', requireAuth, async (req, res, next) => {
     });
     await saveDb(db);
     res.json({ update });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/chat', requireAuth, async (req, res, next) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ error: 'Write a message first.' });
+    if (text.length > 1000) return res.status(400).json({ error: 'Keep the message under 1000 characters.' });
+    if (!Array.isArray(req.db.messages)) req.db.messages = [];
+    const message = {
+      id: crypto.randomUUID(),
+      fromId: req.user.id,
+      fromName: req.user.name,
+      text,
+      at: nowIso()
+    };
+    req.db.messages.push(message);
+    req.db.messages = req.db.messages.slice(-400);
+    req.user.chatReadAt = message.at;
+    await saveDb(req.db);
+    res.json({ message });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/chat/read', requireAuth, async (req, res, next) => {
+  try {
+    req.user.chatReadAt = nowIso();
+    await saveDb(req.db);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
+import GanttBoard from './GanttBoard.jsx';
 import {
   classNames,
   formatClock,
@@ -13,14 +14,27 @@ import {
 } from './utils.js';
 
 const PAGES = [
-  ['dashboard', 'Dashboard'],
-  ['tasks', 'My tasks'],
-  ['team', 'Team board'],
-  ['modules', 'Modules'],
-  ['updates', 'System updates'],
-  ['time', 'Time report'],
-  ['settings', 'Settings']
+  ['dashboard', '01  Command'],
+  ['gantt', '02  Gantt board'],
+  ['tasks', '03  My queue'],
+  ['team', '04  Team board'],
+  ['modules', '05  Modules'],
+  ['updates', '06  Change log'],
+  ['time', '07  Effort log'],
+  ['settings', '08  Access']
 ];
+
+function shiftStamp(now) {
+  return new Date(now).toLocaleString('en-GB', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
+}
 
 export default function App() {
   const [meta, setMeta] = useState(null);
@@ -31,10 +45,14 @@ export default function App() {
   const [selectedModule, setSelectedModule] = useState(null);
   const [showNewTask, setShowNewTask] = useState(false);
   const [showNewUpdate, setShowNewUpdate] = useState(false);
-  const [stopOpen, setStopOpen] = useState(false);
+  const [finish, setFinish] = useState(null);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [booting, setBooting] = useState(true);
+  const [navClosed, setNavClosed] = useState(() => localStorage.getItem('tracker_nav_closed') === '1');
+  const [profileMenu, setProfileMenu] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   async function refresh() {
     const next = await api.bootstrap();
@@ -59,12 +77,17 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return undefined;
-    const id = setInterval(() => refresh().catch(() => {}), 15000);
+    const id = setInterval(() => refresh().catch(() => {}), chatOpen ? 3000 : 15000);
     return () => clearInterval(id);
-  }, [user]);
+  }, [user, chatOpen]);
+
+  useEffect(() => {
+    localStorage.setItem('tracker_nav_closed', navClosed ? '1' : '0');
+  }, [navClosed]);
 
   const selectedTask = data?.tasks.find((t) => t.id === selectedTaskId) || null;
   const myTimer = data?.timers?.[user?.id] || null;
+  const finishTask = finish ? data?.tasks.find((t) => t.id === finish.taskId) || null : null;
 
   async function run(fn) {
     setError('');
@@ -76,7 +99,34 @@ export default function App() {
     }
   }
 
-  if (booting) return <div className="login-panel">Loading tracker…</div>;
+  async function signOut() {
+    await api.logout();
+    setUser(null);
+    setData(null);
+    setPage('dashboard');
+    setSelectedTaskId(null);
+    setSelectedModule(null);
+    setProfileMenu(false);
+    setProfileOpen(false);
+    setChatOpen(false);
+  }
+
+  async function toggleChat() {
+    setProfileMenu(false);
+    if (chatOpen) {
+      setChatOpen(false);
+      return;
+    }
+    setChatOpen(true);
+    try {
+      await api.readChat();
+      await refresh();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  if (booting) return <div className="boot">Loading operations console…</div>;
   if (!user) {
     return (
       <Login
@@ -86,6 +136,7 @@ export default function App() {
           setPage('dashboard');
           setSelectedTaskId(null);
           setSelectedModule(null);
+          setChatOpen(false);
           await refresh();
         }}
       />
@@ -93,11 +144,17 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={classNames('app', navClosed && 'nav-closed', chatOpen && 'chat-open')}>
+      {!navClosed && (
       <aside className="sidebar">
-        <div>
-          <div className="brand-kicker">Team work tracker</div>
-          <h1>Issam & Ali</h1>
+        <div className="sidebar-head">
+          <div>
+            <div className="brand-kicker">OPS CONSOLE / MODULES V2</div>
+            <h1>Issam & Ali</h1>
+          </div>
+          <button className="sidebar-close" onClick={() => { setNavClosed(true); setProfileMenu(false); }}>
+            Close
+          </button>
         </div>
         <nav className="nav">
           {PAGES.map(([id, label]) => (
@@ -108,43 +165,73 @@ export default function App() {
                 setPage(id);
                 setSelectedTaskId(null);
                 setSelectedModule(null);
+                setProfileMenu(false);
               }}
             >
               {label}
             </button>
           ))}
+          <button className={chatOpen ? 'active' : ''} onClick={toggleChat}>
+            09  Team chat{data?.unreadChat ? `  ${data.unreadChat}` : ''}
+          </button>
         </nav>
-        <div className="side-user">
-          <div className={classNames('avatar', user.id)}>{user.initials}</div>
-          <div>
-            <b>{user.name}</b>
-            <div className="tiny">Signed in</div>
-          </div>
+        <div className="side-user-wrap">
+          {profileMenu && (
+            <div className="profile-menu">
+              <button onClick={() => { setProfileMenu(false); setProfileOpen(true); }}>Change profile</button>
+              <button onClick={toggleChat}>Team chat</button>
+              <button onClick={signOut}>Sign out</button>
+            </div>
+          )}
+          <button className="side-user" onClick={() => setProfileMenu((open) => !open)}>
+            <div className={classNames('avatar', user.id)}>{user.initials}</div>
+            <div>
+              <b>{user.name}</b>
+              <div className="tiny">ON SHIFT</div>
+            </div>
+          </button>
         </div>
       </aside>
+      )}
+      {navClosed && (
+        <button className="sidebar-reopen" onClick={() => setNavClosed(false)}>
+          Menu
+        </button>
+      )}
       <main className="main">
         <div className="topbar">
           <div>
-            <div className="tiny">{selectedTask ? selectedTask.taskId : selectedModule || 'Workspace'}</div>
+            <div className="tiny">{selectedTask ? selectedTask.taskId : selectedModule || 'LIVE OPERATIONS'}</div>
             <h2>
               {selectedTask
                 ? selectedTask.title
                 : selectedModule
                   ? selectedModule
-                  : PAGES.find((p) => p[0] === page)?.[1]}
+                  : PAGES.find((p) => p[0] === page)?.[1].replace(/^\d+\s+/, '')}
             </h2>
           </div>
           <div className="top-actions">
+            <div className="shift-clock">
+              <span className="tiny">SHIFT CLOCK</span>
+              <b>{shiftStamp(now)}</b>
+            </div>
             {myTimer && (
               <div className="timer-pill">
                 <span>{myTimer.task?.taskId}</span>
                 <strong>{formatClock(now - new Date(myTimer.startedAt).getTime())}</strong>
-                <button className="btn btn-copper" onClick={() => setStopOpen(true)}>
-                  Stop
+                <button className="btn btn-copper" onClick={() => setFinish({ taskId: myTimer.taskId, complete: false })}>
+                  Finish
                 </button>
               </div>
             )}
-            <button className={classNames('btn', user.id === 'ali' ? 'btn-teal' : 'btn-copper')} onClick={() => setShowNewTask(true)}>
+            <button
+              className={classNames('btn btn-ghost', chatOpen && 'active')}
+              aria-pressed={chatOpen}
+              onClick={toggleChat}
+            >
+              Team chat{data?.unreadChat ? ` ${data.unreadChat}` : ''}
+            </button>
+            <button className="btn btn-primary" onClick={() => setShowNewTask(true)}>
               New task
             </button>
           </div>
@@ -159,7 +246,7 @@ export default function App() {
             now={now}
             onBack={() => setSelectedTaskId(null)}
             run={run}
-            onStop={() => setStopOpen(true)}
+            onFinish={(complete = false) => setFinish({ taskId: selectedTask.id, complete })}
           />
         ) : selectedModule ? (
           <ModulePage
@@ -171,6 +258,14 @@ export default function App() {
           />
         ) : page === 'dashboard' ? (
           <Dashboard data={data} now={now} onOpen={setSelectedTaskId} onPage={setPage} />
+        ) : page === 'gantt' ? (
+          <GanttBoard
+            tasks={data.tasks}
+            user={user}
+            onOpen={setSelectedTaskId}
+            onUpdate={(id, body) => run(() => api.updateTask(id, body))}
+            onComplete={(task) => setFinish({ taskId: task.id, complete: true })}
+          />
         ) : page === 'tasks' ? (
           <TaskList
             title="My tasks"
@@ -187,9 +282,21 @@ export default function App() {
         ) : page === 'time' ? (
           <TimeReport data={data} now={now} onOpen={setSelectedTaskId} />
         ) : (
-          <Settings user={user} meta={meta} onLogout={async () => { await api.logout(); setUser(null); setData(null); setPage('dashboard'); setSelectedTaskId(null); setSelectedModule(null); }} run={run} />
+          <Settings user={user} meta={meta} onLogout={signOut} run={run} />
         )}
       </main>
+      {chatOpen && (
+        <ChatPanel
+          user={user}
+          users={data.users}
+          messages={data.messages || []}
+          onClose={() => setChatOpen(false)}
+          onSend={async (text) => {
+            await api.sendChat({ text });
+            await refresh();
+          }}
+        />
+      )}
       {showNewTask && (
         <TaskModal
           meta={meta}
@@ -217,15 +324,30 @@ export default function App() {
           }}
         />
       )}
-      {stopOpen && myTimer && (
-        <StopModal
+      {profileOpen && (
+        <ProfileModal
+          user={user}
+          onClose={() => setProfileOpen(false)}
+          onSave={async (name) => {
+            await api.profile({ name });
+            setProfileOpen(false);
+            await refresh();
+            const nextMeta = await api.meta();
+            setMeta(nextMeta);
+          }}
+        />
+      )}
+      {finishTask && (
+        <FinishModal
           meta={meta}
-          timer={myTimer}
+          task={finishTask}
+          timer={myTimer?.taskId === finishTask.id ? myTimer : null}
           now={now}
-          onClose={() => setStopOpen(false)}
+          complete={Boolean(finish?.complete)}
+          onClose={() => setFinish(null)}
           onSave={async (body) => {
-            await api.stopTimer(body);
-            setStopOpen(false);
+            await api.finishTask(finishTask.id, body);
+            setFinish(null);
             await refresh();
           }}
         />
@@ -243,18 +365,18 @@ function Login({ meta, onLogin }) {
     <div className="login-wrap">
       <section className="login-hero">
         <div>
-          <div className="brand-kicker">Modules v2 · live tracker</div>
-          <h1>Work, logged the moment it happens.</h1>
+          <div className="brand-kicker">STATION ACCESS / MODULES V2</div>
+          <h1>Log the work. Keep the clock running.</h1>
           <p>
-            Ali and Issam sign in, open a new task with every tracker field, then keep a live timer on each piece of work so effort stays current.
+            Ali and Issam operate from one console. Open a task, record every field, and keep effort time attached to the job until it is closed.
           </p>
           <div className="hero-points">
             <div><b>01</b><div>New task captures module, priority, dates, blockers, remarks, and next action.</div></div>
-            <div><b>02</b><div>Start, pause, and log time against the exact task you are working on.</div></div>
-            <div><b>03</b><div>Dashboard, module pages, and system updates follow the original sheet rules.</div></div>
+            <div><b>02</b><div>Start the timer on a task, log updates while you work, then finish with what you did, what was achieved, and what it will do.</div></div>
+            <div><b>03</b><div>Command board, module pages, and the change log follow the original tracker rules.</div></div>
           </div>
         </div>
-        <div className="tiny">Source workbook: Team Work Tracker Ali Issam - Modules v2</div>
+        <div className="tiny">SOURCE: TEAM WORK TRACKER ALI ISSAM — MODULES V2</div>
       </section>
       <section className="login-panel">
         <form
@@ -272,8 +394,8 @@ function Login({ meta, onLogin }) {
             }
           }}
         >
-          <h2>Sign in</h2>
-          <p className="muted">Choose your name, then enter your password.</p>
+          <h2>Shift access</h2>
+          <p className="muted">Select operator, then authenticate.</p>
           <div className="user-pick">
             {(meta?.users || [
               { id: 'ali', username: 'ali', name: 'Ali Abdullah', initials: 'AA' },
@@ -296,7 +418,7 @@ function Login({ meta, onLogin }) {
           </div>
           {error && <p className="error">{error}</p>}
           <button className="btn btn-primary btn-wide" disabled={busy}>
-            {busy ? 'Signing in…' : 'Enter workspace'}
+            {busy ? 'Authorizing…' : 'Enter console'}
           </button>
           <p className="hint">First-time passwords: Ali uses <b>ali-work</b>, Issam uses <b>issam-work</b>. Change them in Settings after login.</p>
         </form>
@@ -423,7 +545,7 @@ function TaskTable({ tasks, now, onOpen, showOwner, empty }) {
           {tasks.map((task) => (
             <tr key={task.id} className="clickable" onClick={() => onOpen(task.id)}>
               {showOwner && <td>{task.ownerName}</td>}
-              <td>{task.taskId}</td>
+              <td className="mono">{task.taskId}</td>
               <td>
                 {task.title}
                 {task.urgent === 'Yes' && <div><span className="badge urgent">Urgent</span></div>}
@@ -443,7 +565,7 @@ function TaskTable({ tasks, now, onOpen, showOwner, empty }) {
   );
 }
 
-function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
+function TaskDetail({ task, data, meta, user, now, onBack, run, onFinish }) {
   const [form, setForm] = useState(task);
   const [note, setNote] = useState('');
   const [minutes, setMinutes] = useState(30);
@@ -452,27 +574,32 @@ function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
   const mineRunning = data.timers[user.id]?.taskId === task.id;
   const elapsed = liveMs(task, now);
   const estimateMs = (task.estimateHours || 0) * 3600000;
+  const workLog = task.workLog || [];
 
   return (
     <div className="stack">
       <button className="btn btn-ghost" onClick={onBack}>Back</button>
       <div className="task-layout">
         <div className="stack">
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="card timer-board">
+            <div className="row" style={{ justifyContent: 'space-between', width: '100%' }}>
               <div>
-                <div className="tiny">{task.ownerName} · {task.module}</div>
-                <div className="clock">{formatClock(elapsed)}</div>
+                <div className="tiny">{task.ownerName} · {task.module} · {mineRunning ? 'WORK SESSION RUNNING' : 'EFFORT CLOCK'}</div>
+                <div className="clock">{mineRunning ? formatClock(now - new Date(data.timers[user.id].startedAt).getTime()) : formatClock(elapsed)}</div>
                 <div className="tiny">
-                  {task.sessionCount} session{task.sessionCount === 1 ? '' : 's'}
+                  {mineRunning ? `Session live · total ${formatDuration(elapsed)}` : `${task.sessionCount} session${task.sessionCount === 1 ? '' : 's'}`}
                   {estimateMs ? ` · estimate ${task.estimateHours}h · ${Math.min(100, Math.round((elapsed / estimateMs) * 100))}%` : ''}
                 </div>
               </div>
               <div className="row">
-                {mineRunning ? (
-                  <button className="btn btn-copper" onClick={onStop}>Stop timer</button>
-                ) : (
-                  <button className="btn btn-teal" onClick={() => run(() => api.startTimer(task.id))}>Start timer</button>
+                {task.status !== 'Completed' && !mineRunning && (
+                  <button className="btn btn-teal" onClick={() => run(() => api.startTimer(task.id))}>Start work</button>
+                )}
+                {mineRunning && (
+                  <button className="btn btn-copper" onClick={() => onFinish(false)}>Finish work</button>
+                )}
+                {task.status !== 'Completed' && (
+                  <button className="btn btn-primary" onClick={() => onFinish(true)}>Complete task</button>
                 )}
               </div>
             </div>
@@ -497,7 +624,16 @@ function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
                 </select>
               </Field>
               <Field label="Status">
-                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <select
+                  value={form.status}
+                  onChange={(e) => {
+                    if (e.target.value === 'Completed' && task.status !== 'Completed') {
+                      onFinish(true);
+                      return;
+                    }
+                    setForm({ ...form, status: e.target.value });
+                  }}
+                >
                   {meta.statuses.map((s) => <option key={s}>{s}</option>)}
                 </select>
               </Field>
@@ -519,7 +655,18 @@ function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
             <Field label="Next action"><input value={form.nextAction || ''} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} /></Field>
             <Field label="Remarks – detailed work done"><textarea value={form.remarks || ''} onChange={(e) => setForm({ ...form, remarks: e.target.value })} /></Field>
             <div className="row">
-              <button className="btn btn-primary" onClick={() => run(() => api.updateTask(task.id, form))}>Save changes</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  if (form.status === 'Completed' && task.status !== 'Completed') {
+                    onFinish(true);
+                    return;
+                  }
+                  run(() => api.updateTask(task.id, form));
+                }}
+              >
+                Save changes
+              </button>
               <button className="btn btn-danger" onClick={() => { if (confirm('Delete this task and its time log?')) run(async () => { await api.deleteTask(task.id); onBack(); }); }}>Delete</button>
               <span className="tiny">Last updated {formatDate(task.lastUpdated)}</span>
             </div>
@@ -527,11 +674,29 @@ function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
         </div>
         <div className="stack">
           <div className="card">
-            <h3>Log work done</h3>
-            <Field label="What did you just finish or decide?">
-              <textarea value={note} onChange={(e) => setNote(e.target.value)} />
+            <h3>Work updates</h3>
+            <p className="muted">{mineRunning ? 'Log what changed while this session is running.' : 'Start work to track this session, and keep updates on the task as you go.'}</p>
+            <Field label="Update on this task">
+              <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed, what you decided, or what is blocked." />
             </Field>
-            <button className="btn btn-primary" onClick={() => run(async () => { await api.addNote(task.id, { note, nextAction: form.nextAction, actionType: form.actionType }); setNote(''); })}>Add remark</button>
+            <button className="btn btn-primary" onClick={() => run(async () => { await api.addNote(task.id, { note, nextAction: form.nextAction, actionType: form.actionType }); setNote(''); })}>Log update</button>
+            <div className="work-log">
+              {workLog.map((entry) => (
+                <article className="work-entry" key={entry.id}>
+                  <div className="tiny">{formatDateTime(entry.at)} · {entry.userName} · {entry.kind === 'closeout' ? 'Finished' : 'Update'}</div>
+                  {entry.kind === 'closeout' ? (
+                    <>
+                      <div><b>Did:</b> {entry.did}</div>
+                      <div><b>Achieved:</b> {entry.achieved}</div>
+                      <div><b>What it will do:</b> {entry.impact}</div>
+                    </>
+                  ) : (
+                    <div>{entry.text}</div>
+                  )}
+                </article>
+              ))}
+              {!workLog.length && <div className="empty">No updates yet. Start work and log progress on this task.</div>}
+            </div>
           </div>
           <div className="card">
             <h3>Add time manually</h3>
@@ -556,7 +721,7 @@ function TaskDetail({ task, data, meta, user, now, onBack, run, onStop }) {
                 </div>
               </div>
             ))}
-            {!task.sessions?.length && <div className="empty">No time logged yet. Start the timer when work begins.</div>}
+            {!task.sessions?.length && <div className="empty">No time logged yet. Start work when you begin.</div>}
           </div>
         </div>
       </div>
@@ -663,7 +828,7 @@ function UpdateTable({ updates, empty }) {
         <tbody>
           {updates.map((u) => (
             <tr key={u.id}>
-              <td>{u.updateId}</td>
+              <td className="mono">{u.updateId}</td>
               <td>{formatDate(u.date)}</td>
               <td>{u.module}</td>
               <td>{u.change}</td>
@@ -876,18 +1041,51 @@ function UpdateModal({ meta, user, tasks, onClose, onSave }) {
   );
 }
 
-function StopModal({ meta, timer, now, onClose, onSave }) {
-  const [note, setNote] = useState('');
-  const [nextAction, setNextAction] = useState(timer.task?.nextAction || '');
-  const [status, setStatus] = useState(timer.task?.status || 'In Progress');
-  const [actionType, setActionType] = useState('Progress Update');
+function FinishModal({ meta, task, timer, now, complete, onClose, onSave }) {
+  const [did, setDid] = useState('');
+  const [achieved, setAchieved] = useState('');
+  const [impact, setImpact] = useState('');
+  const [nextAction, setNextAction] = useState(task.nextAction || '');
+  const [status, setStatus] = useState(complete ? 'Completed' : task.status || 'In Progress');
+  const [actionType, setActionType] = useState(complete ? 'Completed' : 'Progress Update');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
   return (
     <div className="modal-back" onClick={onClose}>
-      <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={async (e) => { e.preventDefault(); await onSave({ note, nextAction, status, actionType }); }}>
-        <h3>Stop timer</h3>
-        <p className="muted">{timer.task?.taskId} · {timer.task?.title}</p>
-        <div className="clock">{formatClock(now - new Date(timer.startedAt).getTime())}</div>
-        <Field label="What was done in this session?"><textarea value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      <form
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!did.trim() || !achieved.trim() || !impact.trim()) {
+            setError('Fill in what you did, what was achieved, and what it will do.');
+            return;
+          }
+          setBusy(true);
+          setError('');
+          try {
+            await onSave({ did, achieved, impact, nextAction, status, actionType });
+          } catch (err) {
+            setError(err.message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <h3>{complete ? 'Complete task' : 'Finish work'}</h3>
+        <p className="muted">{task.taskId} · {task.title}</p>
+        {timer && <div className="clock">{formatClock(now - new Date(timer.startedAt).getTime())}</div>}
+        <p className="muted">Close this work with the three remarks. They stay on the task.</p>
+        <Field label="What did you do?">
+          <textarea value={did} onChange={(e) => setDid(e.target.value)} required />
+        </Field>
+        <Field label="What did we achieve from it?">
+          <textarea value={achieved} onChange={(e) => setAchieved(e.target.value)} required />
+        </Field>
+        <Field label="What will it do?">
+          <textarea value={impact} onChange={(e) => setImpact(e.target.value)} required />
+        </Field>
         <Field label="Next action"><input value={nextAction} onChange={(e) => setNextAction(e.target.value)} /></Field>
         <div className="split">
           <Field label="Status">
@@ -901,12 +1099,98 @@ function StopModal({ meta, timer, now, onClose, onSave }) {
             </select>
           </Field>
         </div>
+        {error && <p className="error">{error}</p>}
         <div className="row">
-          <button className="btn btn-copper">Save time</button>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Keep running</button>
+          <button className="btn btn-copper" disabled={busy}>{busy ? 'Saving…' : complete ? 'Save and complete' : 'Save finish remarks'}</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>{timer ? 'Keep working' : 'Cancel'}</button>
         </div>
       </form>
     </div>
+  );
+}
+
+function ProfileModal({ user, onClose, onSave }) {
+  const [name, setName] = useState(user.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <form
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await onSave(name);
+          } catch (err) {
+            setError(err.message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <h3>Change profile</h3>
+        <p className="muted">This name appears on tasks, time logs, and team chat.</p>
+        <Field label="Display name">
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {error && <p className="error">{error}</p>}
+        <div className="row">
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function ChatPanel({ user, users, messages, onClose, onSend }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const teammate = users.find((person) => person.id !== user.id);
+  return (
+    <aside className="chat-bar">
+      <div className="chat-head">
+        <div>
+          <div className="tiny">TEAM CHAT</div>
+          <h3>{teammate ? `${user.shortName} and ${teammate.shortName}` : 'Team chat'}</h3>
+        </div>
+        <button className="sidebar-close" onClick={onClose}>Close</button>
+      </div>
+      <div className="chat-log">
+        {messages.map((message) => (
+          <article key={message.id} className={classNames('chat-msg', message.fromId === user.id && 'mine')}>
+            <div className="tiny">{message.fromName} · {formatDateTime(message.at)}</div>
+            <div>{message.text}</div>
+          </article>
+        ))}
+        {!messages.length && <div className="empty">No messages yet. Write to the other operator here.</div>}
+      </div>
+      <form
+        className="chat-compose"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!text.trim()) return;
+          setBusy(true);
+          setError('');
+          try {
+            await onSend(text);
+            setText('');
+          } catch (err) {
+            setError(err.message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Message the team" />
+        {error && <p className="error">{error}</p>}
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send'}</button>
+      </form>
+    </aside>
   );
 }
 

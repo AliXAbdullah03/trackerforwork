@@ -99,13 +99,14 @@ export async function connectDb() {
 
 async function readDb() {
   const db = await connectDb();
-  const [users, authSessions, tasks, sessionsLog, updates, activity, countersDoc] = await Promise.all([
+  const [users, authSessions, tasks, sessionsLog, updates, activity, messages, countersDoc] = await Promise.all([
     db.collection('users').find().toArray(),
     db.collection('authSessions').find().toArray(),
     db.collection('tasks').find().toArray(),
     db.collection('timeSessions').find().toArray(),
     db.collection('updates').find().toArray(),
     db.collection('activity').find().sort({ at: -1 }).toArray(),
+    db.collection('messages').find().sort({ at: 1 }).toArray(),
     db.collection('meta').findOne({ _id: 'counters' })
   ]);
 
@@ -121,6 +122,7 @@ async function readDb() {
     sessionsLog: sessionsLog.map(stripMongo),
     updates: updates.map(stripMongo),
     activity: activity.map(stripMongo),
+    messages: messages.map(stripMongo),
     counters: {
       A: countersDoc?.A || 0,
       I: countersDoc?.I || 0,
@@ -143,6 +145,7 @@ async function writeDb(state) {
     replaceAll(db.collection('timeSessions'), state.sessionsLog || []),
     replaceAll(db.collection('updates'), state.updates || []),
     replaceAll(db.collection('activity'), (state.activity || []).slice(0, 400)),
+    replaceAll(db.collection('messages'), (state.messages || []).slice(-400)),
     db.collection('meta').updateOne(
       { _id: 'counters' },
       { $set: { A: state.counters?.A || 0, I: state.counters?.I || 0, SYS: state.counters?.SYS || 0 } },
@@ -246,6 +249,7 @@ export function enrichTask(db, task, now = Date.now()) {
   const running = sessions.find((s) => !s.endedAt) || null;
   return {
     ...task,
+    workLog: Array.isArray(task.workLog) ? task.workLog : [],
     totalMs: taskTimeMs(db, task.id, now),
     sessionCount: sessions.length,
     running,

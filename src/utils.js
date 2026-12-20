@@ -66,3 +66,45 @@ export function liveMs(task, now = Date.now()) {
 export function classNames(...parts) {
   return parts.filter(Boolean).join(' ');
 }
+
+export function parseDay(stamp) {
+  if (!stamp) return null;
+  const d = new Date(`${stamp}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function toStamp(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function addDays(stamp, days) {
+  const d = parseDay(stamp) || new Date();
+  d.setDate(d.getDate() + days);
+  return toStamp(d);
+}
+
+export function dayDiff(fromStamp, toStampValue) {
+  const from = parseDay(fromStamp);
+  const to = parseDay(toStampValue);
+  if (!from || !to) return 0;
+  return Math.round((to - from) / 86400000);
+}
+
+export function eachDay(startStamp, endStamp) {
+  const days = [];
+  let cursor = startStamp;
+  while (cursor <= endStamp) {
+    days.push(cursor);
+    cursor = addDays(cursor, 1);
+  }
+  return days;
+}
+
+export function taskSpan(task) {
+  const start = task.startDate || todayStamp();
+  const due = task.dueDate && task.dueDate >= start ? task.dueDate : addDays(start, 1);
+  return { start, due };
+}
