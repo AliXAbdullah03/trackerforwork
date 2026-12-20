@@ -1,0 +1,7 @@
+node_modules
+dist
+data/tracker.json
+.env
+ENV_KEYS.txt
+.DS_Store
+*.log
