@@ -5,6 +5,7 @@ import Workspace from './Workspace.jsx';
 import QuickDesk from './QuickDesk.jsx';
 import AnalogClock from './AnalogClock.jsx';
 import FocusDock from './FocusDock.jsx';
+import NoteClip, { readPinnedNoteClip } from './NoteClip.jsx';
 import {
   classNames,
   formatClock,
@@ -64,6 +65,10 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState('today');
+  const [noteClipOpen, setNoteClipOpen] = useState(false);
+  const [noteClipPinned, setNoteClipPinned] = useState(false);
+  const noteClipPinnedRef = useRef(false);
+  noteClipPinnedRef.current = noteClipPinned;
 
   async function refresh() {
     const [next, nextMeta] = await Promise.all([api.bootstrap(), api.meta()]);
@@ -77,7 +82,10 @@ export default function App() {
     api.meta().then(setMeta).catch(() => {});
     api
       .me()
-      .then(() => refresh())
+      .then(async () => {
+        const next = await refresh();
+        if (next?.me?.id && readPinnedNoteClip(next.me.id)) setNoteClipOpen(true);
+      })
       .catch(() => setUser(null))
       .finally(() => setBooting(false));
   }, []);
@@ -104,6 +112,7 @@ export default function App() {
       setSelectedModule(null);
       setSelectedProjectId(null);
       setProfileMenu(false);
+      setNoteClipOpen((open) => open && noteClipPinnedRef.current);
     }
     window.addEventListener('popstate', syncFromHistory);
     return () => window.removeEventListener('popstate', syncFromHistory);
@@ -132,6 +141,7 @@ export default function App() {
     setSelectedProjectId(null);
     setProfileMenu(false);
     if (pageId === 'workspace') setWorkspaceTab('today');
+    if (!noteClipPinned) setNoteClipOpen(false);
   }
 
   const selectedTask = data?.tasks.find((t) => t.id === selectedTaskId) || null;
@@ -161,6 +171,7 @@ export default function App() {
     setProfileMenu(false);
     setProfileOpen(false);
     setChatOpen(false);
+    setNoteClipOpen(false);
   }
 
   async function toggleChat() {
@@ -192,7 +203,8 @@ export default function App() {
           setSelectedModule(null);
           setSelectedProjectId(null);
           setChatOpen(false);
-          await refresh();
+          const next = await refresh();
+          if (next?.me?.id && readPinnedNoteClip(next.me.id)) setNoteClipOpen(true);
         }}
       />
     );
@@ -260,6 +272,10 @@ export default function App() {
           now={now}
           run={run}
           onOpenWorkspace={(section) => {
+            if (section === 'notes') {
+              setNoteClipOpen(true);
+              return;
+            }
             goToPage('workspace');
             setWorkspaceTab(section || 'today');
           }}
@@ -298,6 +314,13 @@ export default function App() {
               </div>
             )}
             <button
+              className={classNames('btn btn-ghost', noteClipOpen && 'active')}
+              aria-pressed={noteClipOpen}
+              onClick={() => setNoteClipOpen(true)}
+            >
+              Notes
+            </button>
+            <button
               className={classNames('btn btn-ghost', chatOpen && 'active')}
               aria-pressed={chatOpen}
               onClick={toggleChat}
@@ -330,7 +353,17 @@ export default function App() {
             onOpen={setSelectedTaskId}
           />
         ) : page === 'workspace' ? (
-          <Workspace user={user} data={data} now={now} run={run} startTab={workspaceTab} />
+          <Workspace
+            user={user}
+            data={data}
+            now={now}
+            run={run}
+            startTab={workspaceTab}
+            onOpenNotes={() => setNoteClipOpen(true)}
+            onTabChange={() => {
+              if (!noteClipPinned) setNoteClipOpen(false);
+            }}
+          />
         ) : page === 'dashboard' ? (
           <Dashboard data={data} now={now} onOpen={setSelectedTaskId} onPage={goToPage} />
         ) : page === 'gantt' ? (
@@ -370,6 +403,14 @@ export default function App() {
           <Settings user={user} meta={meta} onLogout={signOut} run={run} />
         )}
       </main>
+      <NoteClip
+        user={user}
+        notes={data.workspace?.notes || []}
+        open={noteClipOpen}
+        onOpenChange={setNoteClipOpen}
+        onPinnedChange={setNoteClipPinned}
+        onChanged={() => refresh().catch(() => {})}
+      />
       {chatOpen && (
         <ChatPanel
           user={user}

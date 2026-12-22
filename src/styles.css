@@ -384,7 +384,7 @@ h1, h2, h3 { font-family: "Barlow Condensed", sans-serif; letter-spacing: 0.04em
 .quick-reminder.due { border-color: #7a2424; }
 .topbar {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 12px;
   align-items: center;
   margin-bottom: 16px;
@@ -885,6 +885,105 @@ tr.clickable:hover { background: #1d242c; }
   font-size: 32px;
   line-height: 1;
 }
+.note-clip {
+  position: fixed;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.note-clip.pinned { border-color: var(--amber-dim); }
+.note-clip-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: grab;
+  user-select: none;
+  flex-wrap: nowrap;
+}
+.note-clip.collapsed { height: auto !important; }
+.note-clip.collapsed .note-clip-head { border-bottom: 0; }
+.note-clip-body select {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #0e1216;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.note-clip-head strong {
+  display: block;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.note-clip-actions { display: flex; gap: 4px; flex-wrap: nowrap; justify-content: flex-end; }
+.note-clip-actions .btn { padding: 6px 8px; }
+.note-clip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+  padding: 10px;
+}
+.note-clip-body input,
+.note-clip-body textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #0e1216;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.note-clip-body textarea {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+}
+.note-clip-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.note-clip-resize {
+  position: absolute;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.note-clip-resize.east {
+  top: 52px;
+  right: 0;
+  width: 10px;
+  bottom: 12px;
+  cursor: ew-resize;
+}
+.note-clip-resize.south {
+  left: 0;
+  right: 12px;
+  bottom: 0;
+  height: 10px;
+  cursor: ns-resize;
+}
+.note-clip-resize.corner {
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 55%, var(--amber) 55% 62%, transparent 62% 72%, var(--amber) 72% 80%, transparent 80%);
+}
 .workspace-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
 .notes-layout { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 10px; }
 .notes-list .search.wide, .search.wide { max-width: none; margin-bottom: 10px; }
@@ -947,6 +1046,7 @@ tr.clickable:hover { background: #1d242c; }
 .chat-msg,
 .shift-clock,
 .timer-pill,
+.note-clip,
 .focus-dock,
 .stat,
 .card,
