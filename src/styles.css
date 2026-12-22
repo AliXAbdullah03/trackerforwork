@@ -686,7 +686,9 @@ tr.clickable:hover { background: #1d242c; }
 }
 .note-preview p, .reminder-row p { margin: 6px 0 0; color: var(--steel); }
 .note-body { min-height: 220px; }
-.timer-readout.compact { font-size: 34px; }
+.clock.compact { font-size: 34px; }
+.workspace .session { align-items: start; }
+.workspace .session .btn { align-self: start; }
 .check-row {
   display: flex;
   gap: 8px;

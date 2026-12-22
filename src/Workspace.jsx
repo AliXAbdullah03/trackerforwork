@@ -39,10 +39,27 @@ function reminderState(reminder, now) {
   return 'upcoming';
 }
 
+function liveFocusTotals(workspace, now) {
+  const running = workspace.runningFocus;
+  if (!running) {
+    return {
+      today: workspace.focusTodayMs || 0,
+      week: workspace.focusWeekMs || 0
+    };
+  }
+  const liveElapsed = Math.max(0, now - new Date(running.startedAt).getTime());
+  const extra = Math.max(0, liveElapsed - (running.elapsedMs || 0));
+  return {
+    today: (workspace.focusTodayMs || 0) + extra,
+    week: (workspace.focusWeekMs || 0) + extra
+  };
+}
+
 export default function Workspace({ user, data, now, run }) {
   const workspace = data.workspace || {};
   const [tab, setTab] = useState('today');
   const running = workspace.runningFocus;
+  const focusTotals = liveFocusTotals(workspace, now);
 
   return (
     <div className="workspace">
@@ -55,7 +72,7 @@ export default function Workspace({ user, data, now, run }) {
         <div className="workspace-hero-stats">
           <div>
             <span className="tiny">FOCUS TODAY</span>
-            <b>{formatDuration(workspace.focusTodayMs || 0)}</b>
+            <b>{formatDuration(focusTotals.today)}</b>
           </div>
           <div>
             <span className="tiny">OPEN REMINDERS</span>
@@ -72,7 +89,7 @@ export default function Workspace({ user, data, now, run }) {
         <div className="timer-board card">
           <div>
             <div className="tiny">FOCUS RUNNING</div>
-            <div className="timer-readout">{formatClock(now - new Date(running.startedAt).getTime())}</div>
+            <div className="clock">{formatClock(now - new Date(running.startedAt).getTime())}</div>
             <div>{running.intention}</div>
           </div>
           <button className="btn btn-copper" onClick={() => setTab('focus')}>Open focus</button>
@@ -88,16 +105,16 @@ export default function Workspace({ user, data, now, run }) {
         ))}
       </div>
 
-      {tab === 'today' && <TodayPanel workspace={workspace} now={now} run={run} onTab={setTab} />}
+      {tab === 'today' && <TodayPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} onTab={setTab} />}
       {tab === 'notes' && <NotesPanel notes={workspace.notes || []} run={run} />}
-      {tab === 'focus' && <FocusPanel workspace={workspace} now={now} run={run} />}
+      {tab === 'focus' && <FocusPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} />}
       {tab === 'tomorrow' && <PlanPanel title="Tomorrow notes" date={tomorrowStamp()} plan={workspace.tomorrowPlan} run={run} hint="Write what you need to remember for tomorrow. This becomes today’s plan after midnight." />}
       {tab === 'reminders' && <RemindersPanel reminders={workspace.reminders || []} now={now} run={run} />}
     </div>
   );
 }
 
-function TodayPanel({ workspace, now, run, onTab }) {
+function TodayPanel({ workspace, focusTotals, now, run, onTab }) {
   const due = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'due');
   const upcoming = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'upcoming').slice(0, 5);
   const pinned = (workspace.notes || []).filter((note) => note.pinned).slice(0, 4);
@@ -138,8 +155,8 @@ function TodayPanel({ workspace, now, run, onTab }) {
         </div>
         <div className="card">
           <h3>Focus this week</h3>
-          <div className="timer-readout compact">{formatDuration(workspace.focusWeekMs || 0)}</div>
-          <p className="muted">Today {formatDuration(workspace.focusTodayMs || 0)}</p>
+          <div className="clock compact">{formatDuration(focusTotals.week)}</div>
+          <p className="muted">Today {formatDuration(focusTotals.today)}</p>
           <button className="btn btn-primary" onClick={() => onTab('focus')}>Start focus</button>
         </div>
       </div>
@@ -257,7 +274,7 @@ function NotesPanel({ notes, run }) {
   );
 }
 
-function FocusPanel({ workspace, now, run }) {
+function FocusPanel({ workspace, focusTotals, now, run }) {
   const running = workspace.runningFocus;
   const [intention, setIntention] = useState('');
   const [note, setNote] = useState('');
@@ -269,7 +286,7 @@ function FocusPanel({ workspace, now, run }) {
         <div className="card timer-board">
           <div>
             <div className="tiny">{running ? 'FOCUSING' : 'FOCUS CLOCK'}</div>
-            <div className="timer-readout">{running ? formatClock(now - new Date(running.startedAt).getTime()) : '00:00:00'}</div>
+            <div className="clock">{running ? formatClock(now - new Date(running.startedAt).getTime()) : '00:00:00'}</div>
             <div>{running ? running.intention : 'Start a block for company work.'}</div>
           </div>
         </div>
@@ -295,7 +312,7 @@ function FocusPanel({ workspace, now, run }) {
       </div>
       <div className="card">
         <h3>Focus log</h3>
-        <p className="muted">Today {formatDuration(workspace.focusTodayMs || 0)} · Week {formatDuration(workspace.focusWeekMs || 0)}</p>
+        <p className="muted">Today {formatDuration(focusTotals.today)} · Week {formatDuration(focusTotals.week)}</p>
         {sessions.length ? sessions.map((session) => {
           const end = session.endedAt ? new Date(session.endedAt).getTime() : now;
           const ms = Math.max(0, end - new Date(session.startedAt).getTime());
