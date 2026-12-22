@@ -27,7 +27,7 @@ function defaultReminderValue() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export default function QuickDesk({ user, data, now, run, onOpenWorkspace }) {
+export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openSection, openNonce }) {
   const workspace = data.workspace || {};
   const [open, setOpen] = useState(false);
   const [held, setHeld] = useState(false);
@@ -60,6 +60,13 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace }) {
   useEffect(() => {
     if (panelRef.current) panelRef.current.scrollTop = 0;
   }, [showing, section]);
+
+  useEffect(() => {
+    if (!openSection) return;
+    setSection(openSection);
+    setHeld(true);
+    setOpen(true);
+  }, [openSection, openNonce]);
 
   return (
     <div
@@ -175,8 +182,10 @@ function QuickNotes({ notes, run }) {
 
 function QuickReminders({ reminders, now, run, user, users }) {
   const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
   const [dueAt, setDueAt] = useState(defaultReminderValue);
   const open = reminders.filter((item) => !item.done);
+  const done = reminders.filter((item) => item.done).slice().reverse().slice(0, 4);
 
   return (
     <div className="quick-desk-grid">
@@ -189,15 +198,26 @@ function QuickReminders({ reminders, now, run, user, users }) {
               <div>
                 <b>{reminder.title}</b>
                 <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}</div>
+                {reminder.notes && <p>{reminder.notes}</p>}
               </div>
               <div className="row">
                 <button className="btn btn-primary" onClick={() => run(() => api.updateReminder(reminder.id, { done: true }))}>Done</button>
                 <button className="btn btn-ghost" onClick={() => run(() => api.snoozeReminder(reminder.id, { minutes: 60 }))}>1h</button>
+                <button className="btn btn-danger" onClick={() => run(() => api.deleteReminder(reminder.id))}>Delete</button>
               </div>
             </div>
           );
         })}
         {!open.length && <div className="empty">No open reminders.</div>}
+        {done.map((reminder) => (
+          <div key={reminder.id} className="quick-reminder">
+            <div>
+              <b>{reminder.title}</b>
+              <div className="tiny">Done · {formatDateTime(reminder.dueAt)}</div>
+            </div>
+            <button className="btn btn-ghost" onClick={() => run(() => api.updateReminder(reminder.id, { done: false }))}>Reopen</button>
+          </div>
+        ))}
       </div>
       <div className="quick-desk-use">
         <MentionField
@@ -212,15 +232,25 @@ function QuickReminders({ reminders, now, run, user, users }) {
           <label>When</label>
           <input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
         </div>
+        <MentionField
+          label="Notes"
+          value={notes}
+          onChange={setNotes}
+          users={users}
+          placeholder="Optional details. Type @ to mention someone."
+          multiline
+        />
         <button
           className="btn btn-primary"
           onClick={() => run(async () => {
             await api.createReminder({
               title,
+              notes,
               dueAt: new Date(dueAt).toISOString(),
-              assigneeIds: mentionedUserIds(title, users)
+              assigneeIds: mentionedUserIds(`${title} ${notes}`, users)
             });
             setTitle('');
+            setNotes('');
             setDueAt(defaultReminderValue());
           })}
         >
@@ -234,8 +264,10 @@ function QuickReminders({ reminders, now, run, user, users }) {
 function QuickFocus({ workspace, now, run }) {
   const running = workspace.runningFocus;
   const [intention, setIntention] = useState('');
+  const [note, setNote] = useState('');
   const today = workspace.focusTodayMs || 0;
   const extra = running ? Math.max(0, now - new Date(running.startedAt).getTime() - (running.elapsedMs || 0)) : 0;
+  const sessions = workspace.focusSessions || [];
 
   return (
     <div className="quick-desk-use wide">
@@ -243,7 +275,13 @@ function QuickFocus({ workspace, now, run }) {
       <div className="clock compact">{running ? formatClock(now - new Date(running.startedAt).getTime()) : '00:00:00'}</div>
       <p className="muted">{running ? running.intention : `Today ${formatDuration(today + extra)}`}</p>
       {running ? (
-        <button className="btn btn-copper" onClick={() => run(() => api.stopFocus({}))}>Stop focus</button>
+        <>
+          <div className="field">
+            <label>Session note</label>
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="What moved during this block?" />
+          </div>
+          <button className="btn btn-copper" onClick={() => run(async () => { await api.stopFocus({ note }); setNote(''); })}>Stop focus</button>
+        </>
       ) : (
         <>
           <div className="field">
@@ -255,6 +293,24 @@ function QuickFocus({ workspace, now, run }) {
           </button>
         </>
       )}
+      <div className="stack tight">
+        {sessions.slice(0, 5).map((session) => {
+          const end = session.endedAt ? new Date(session.endedAt).getTime() : now;
+          const ms = Math.max(0, end - new Date(session.startedAt).getTime());
+          return (
+            <div key={session.id} className="session">
+              <div>
+                <b>{session.intention}</b>
+                <div className="tiny">{formatDateTime(session.startedAt)} · {formatDuration(ms)}</div>
+                {session.note && <p>{session.note}</p>}
+              </div>
+              {session.endedAt && (
+                <button className="btn btn-ghost" onClick={() => run(() => api.deleteFocus(session.id))}>Delete</button>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

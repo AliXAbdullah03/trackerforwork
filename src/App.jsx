@@ -65,6 +65,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState('today');
+  const [deskRequest, setDeskRequest] = useState({ section: '', nonce: 0 });
   const [noteClipOpen, setNoteClipOpen] = useState(false);
   const [noteClipPinned, setNoteClipPinned] = useState(false);
   const noteClipPinnedRef = useRef(false);
@@ -271,13 +272,15 @@ export default function App() {
           data={data}
           now={now}
           run={run}
+          openSection={deskRequest.section}
+          openNonce={deskRequest.nonce}
           onOpenWorkspace={(section) => {
             if (section === 'notes') {
               setNoteClipOpen(true);
               return;
             }
             goToPage('workspace');
-            setWorkspaceTab(section || 'today');
+            setWorkspaceTab('today');
           }}
         />
         <div className="topbar">
@@ -297,10 +300,7 @@ export default function App() {
             focus={myFocus}
             now={now}
             run={run}
-            onOpen={() => {
-              goToPage('workspace');
-              setWorkspaceTab('focus');
-            }}
+            onOpen={() => setDeskRequest((current) => ({ section: 'focus', nonce: current.nonce + 1 }))}
           />
           <div className="top-actions">
             <AnalogClock now={now} />
@@ -360,6 +360,7 @@ export default function App() {
             run={run}
             startTab={workspaceTab}
             onOpenNotes={() => setNoteClipOpen(true)}
+            onOpenDesk={(section) => setDeskRequest((current) => ({ section, nonce: current.nonce + 1 }))}
             onTabChange={() => {
               if (!noteClipPinned) setNoteClipOpen(false);
             }}

@@ -1,38 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { classNames, formatClock, formatDate, formatDateTime, formatDuration, todayStamp } from './utils.js';
-import MentionField from './MentionField.jsx';
-import { mentionedUserIds, reminderAudience } from './mentions.js';
+import { reminderAudience } from './mentions.js';
 
 const TABS = [
-  ['today', 'Today'],
-  ['focus', 'Focus time'],
-  ['tomorrow', 'Tomorrow'],
-  ['reminders', 'Reminders']
+  ['today', 'Today']
 ];
-
-function tomorrowStamp(from = todayStamp()) {
-  const d = new Date(`${from}T00:00:00`);
-  d.setDate(d.getDate() + 1);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function toLocalInput(value) {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function defaultReminderValue() {
-  const d = new Date(Date.now() + 60 * 60000);
-  d.setMinutes(0, 0, 0);
-  return toLocalInput(d.toISOString());
-}
 
 function reminderState(reminder, now) {
   if (reminder.done) return 'done';
@@ -56,9 +29,9 @@ function liveFocusTotals(workspace, now) {
   };
 }
 
-export default function Workspace({ user, data, now, run, startTab = 'today', onOpenNotes, onTabChange }) {
+export default function Workspace({ user, data, now, run, startTab = 'today', onOpenNotes, onTabChange, onOpenDesk }) {
   const workspace = data.workspace || {};
-  const [tab, setTab] = useState(startTab === 'notes' ? 'today' : startTab);
+  const [tab, setTab] = useState('today');
   const [notesOpen, setNotesOpen] = useState(false);
   const running = workspace.runningFocus;
   const focusTotals = liveFocusTotals(workspace, now);
@@ -69,7 +42,7 @@ export default function Workspace({ user, data, now, run, startTab = 'today', on
       onOpenNotes?.();
       return;
     }
-    setTab(startTab || 'today');
+    setTab('today');
   }, [startTab]);
 
   function changeTab(next) {
@@ -109,7 +82,7 @@ export default function Workspace({ user, data, now, run, startTab = 'today', on
             <div className="clock">{formatClock(now - new Date(running.startedAt).getTime())}</div>
             <div>{running.intention}</div>
           </div>
-          <button className="btn btn-copper" onClick={() => changeTab('focus')}>Open focus</button>
+          <button className="btn btn-copper" onClick={() => onOpenDesk?.('focus')}>Open focus</button>
         </div>
       )}
 
@@ -126,17 +99,14 @@ export default function Workspace({ user, data, now, run, startTab = 'today', on
         <NotesPanel notes={workspace.notes || []} run={run} onClose={() => setNotesOpen(false)} />
       ) : (
         <>
-          {tab === 'today' && <TodayPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} onTab={changeTab} onOpenNotes={() => setNotesOpen(true)} user={user} users={data.users || []} />}
-          {tab === 'focus' && <FocusPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} />}
-          {tab === 'tomorrow' && <PlanPanel title="Tomorrow notes" date={tomorrowStamp()} plan={workspace.tomorrowPlan} run={run} hint="Write what you need to remember for tomorrow. This becomes today’s plan after midnight." />}
-          {tab === 'reminders' && <RemindersPanel reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
+          {tab === 'today' && <TodayPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} onOpenDesk={onOpenDesk} onOpenNotes={() => setNotesOpen(true)} user={user} users={data.users || []} />}
         </>
       )}
     </div>
   );
 }
 
-function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes, user, users }) {
+function TodayPanel({ workspace, focusTotals, now, run, onOpenDesk, onOpenNotes, user, users }) {
   const due = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'due');
   const upcoming = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'upcoming').slice(0, 5);
   const pinned = (workspace.notes || []).filter((note) => note.pinned).slice(0, 4);
@@ -163,7 +133,7 @@ function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes, user
         <div className="card">
           <div className="row space">
             <h3>Due reminders</h3>
-            <button className="btn btn-ghost" onClick={() => onTab('reminders')}>Manage</button>
+            <button className="btn btn-ghost" onClick={() => onOpenDesk?.('reminders')}>Manage</button>
           </div>
           {due.length ? due.map((reminder) => (
             <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />
@@ -179,7 +149,7 @@ function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes, user
           <h3>Focus this week</h3>
           <div className="clock compact">{formatDuration(focusTotals.week)}</div>
           <p className="muted">Today {formatDuration(focusTotals.today)}</p>
-          <button className="btn btn-primary" onClick={() => onTab('focus')}>Start focus</button>
+          <button className="btn btn-primary" onClick={() => onOpenDesk?.('focus')}>Start focus</button>
         </div>
       </div>
     </div>
@@ -299,66 +269,6 @@ function NotesPanel({ notes, run, onClose }) {
   );
 }
 
-function FocusPanel({ workspace, focusTotals, now, run }) {
-  const running = workspace.runningFocus;
-  const [intention, setIntention] = useState('');
-  const [note, setNote] = useState('');
-  const sessions = workspace.focusSessions || [];
-
-  return (
-    <div className="grid two">
-      <div className="stack">
-        <div className="card timer-board">
-          <div>
-            <div className="tiny">{running ? 'FOCUSING' : 'FOCUS CLOCK'}</div>
-            <div className="clock">{running ? formatClock(now - new Date(running.startedAt).getTime()) : '00:00:00'}</div>
-            <div>{running ? running.intention : 'Start a block for company work.'}</div>
-          </div>
-        </div>
-        <div className="card">
-          {running ? (
-            <>
-              <div className="field">
-                <label>Session note</label>
-                <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="What moved during this block?" />
-              </div>
-              <button className="btn btn-copper" onClick={() => run(async () => { await api.stopFocus({ note }); setNote(''); })}>Stop focus</button>
-            </>
-          ) : (
-            <>
-              <div className="field">
-                <label>Intention</label>
-                <input value={intention} onChange={(e) => setIntention(e.target.value)} placeholder="Finish payroll review, write client update…" />
-              </div>
-              <button className="btn btn-primary" onClick={() => run(async () => { await api.startFocus({ intention }); setIntention(''); })}>Start focus</button>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="card">
-        <h3>Focus log</h3>
-        <p className="muted">Today {formatDuration(focusTotals.today)} · Week {formatDuration(focusTotals.week)}</p>
-        {sessions.length ? sessions.map((session) => {
-          const end = session.endedAt ? new Date(session.endedAt).getTime() : now;
-          const ms = Math.max(0, end - new Date(session.startedAt).getTime());
-          return (
-            <div key={session.id} className="session">
-              <div>
-                <b>{session.intention}</b>
-                <div className="tiny">{formatDateTime(session.startedAt)} · {formatDuration(ms)}</div>
-                {session.note && <p>{session.note}</p>}
-              </div>
-              {session.endedAt && (
-                <button className="btn btn-ghost" onClick={() => run(() => api.deleteFocus(session.id))}>Delete</button>
-              )}
-            </div>
-          );
-        }) : <div className="empty">No focus sessions yet.</div>}
-      </div>
-    </div>
-  );
-}
-
 function PlanPanel({ title, date, plan, run, hint }) {
   const [notes, setNotes] = useState(plan?.notes || '');
   const [items, setItems] = useState(plan?.items || []);
@@ -427,73 +337,6 @@ function PlanPanel({ title, date, plan, run, hint }) {
         </button>
       </div>
       <button className="btn btn-primary" onClick={() => run(() => save())}>Save notes</button>
-    </div>
-  );
-}
-
-function RemindersPanel({ reminders, now, run, user, users }) {
-  const [title, setTitle] = useState('');
-  const [notes, setNotes] = useState('');
-  const [dueAt, setDueAt] = useState(defaultReminderValue);
-  const due = reminders.filter((item) => reminderState(item, now) === 'due');
-  const upcoming = reminders.filter((item) => reminderState(item, now) === 'upcoming');
-  const done = reminders.filter((item) => item.done).slice().reverse();
-
-  return (
-    <div className="grid two">
-      <div className="card">
-        <h3>New reminder</h3>
-        <MentionField
-          label="Title"
-          value={title}
-          onChange={setTitle}
-          users={users}
-          placeholder="Call the client, send invoice… @Issam"
-          hint
-        />
-        <div className="field">
-          <label>When</label>
-          <input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
-        </div>
-        <MentionField
-          label="Notes"
-          value={notes}
-          onChange={setNotes}
-          users={users}
-          placeholder="Optional details. Type @ to mention someone."
-          multiline
-        />
-        <button
-          className="btn btn-primary"
-          onClick={() => run(async () => {
-            await api.createReminder({
-              title,
-              notes,
-              dueAt: new Date(dueAt).toISOString(),
-              assigneeIds: mentionedUserIds(`${title} ${notes}`, users)
-            });
-            setTitle('');
-            setNotes('');
-            setDueAt(defaultReminderValue());
-          })}
-        >
-          Save reminder
-        </button>
-      </div>
-      <div className="stack">
-        <div className="card">
-          <h3>Due now</h3>
-          {due.length ? due.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No reminders due.</div>}
-        </div>
-        <div className="card">
-          <h3>Upcoming</h3>
-          {upcoming.length ? upcoming.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No upcoming reminders.</div>}
-        </div>
-        <div className="card">
-          <h3>Done</h3>
-          {done.length ? done.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No completed reminders.</div>}
-        </div>
-      </div>
     </div>
   );
 }
