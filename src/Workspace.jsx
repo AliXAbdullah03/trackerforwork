@@ -55,11 +55,15 @@ function liveFocusTotals(workspace, now) {
   };
 }
 
-export default function Workspace({ user, data, now, run }) {
+export default function Workspace({ user, data, now, run, startTab = 'today' }) {
   const workspace = data.workspace || {};
-  const [tab, setTab] = useState('today');
+  const [tab, setTab] = useState(startTab);
   const running = workspace.runningFocus;
   const focusTotals = liveFocusTotals(workspace, now);
+
+  useEffect(() => {
+    setTab(startTab || 'today');
+  }, [startTab]);
 
   return (
     <div className="workspace">

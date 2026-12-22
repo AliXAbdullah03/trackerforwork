@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import GanttBoard from './GanttBoard.jsx';
 import Workspace from './Workspace.jsx';
+import QuickDesk from './QuickDesk.jsx';
 import {
   classNames,
   formatClock,
@@ -72,6 +73,7 @@ export default function App() {
   const [profileMenu, setProfileMenu] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState('today');
 
   async function refresh() {
     const [next, nextMeta] = await Promise.all([api.bootstrap(), api.meta()]);
@@ -139,6 +141,7 @@ export default function App() {
     setSelectedModule(null);
     setSelectedProjectId(null);
     setProfileMenu(false);
+    if (pageId === 'workspace') setWorkspaceTab('today');
   }
 
   const selectedTask = data?.tasks.find((t) => t.id === selectedTaskId) || null;
@@ -261,6 +264,16 @@ export default function App() {
         </button>
       )}
       <main className="main">
+        <QuickDesk
+          user={user}
+          data={data}
+          now={now}
+          run={run}
+          onOpenWorkspace={(section) => {
+            goToPage('workspace');
+            setWorkspaceTab(section || 'today');
+          }}
+        />
         <div className="topbar">
           <div>
             <div className="tiny">{selectedTask ? selectedTask.taskId : selectedProjectId ? 'PROJECT' : selectedModule ? ((data.modules || []).find((mod) => mod.id === selectedModule)?.group || 'MODULE') : 'LIVE OPERATIONS'}</div>
@@ -330,7 +343,7 @@ export default function App() {
             onOpen={setSelectedTaskId}
           />
         ) : page === 'workspace' ? (
-          <Workspace user={user} data={data} now={now} run={run} />
+          <Workspace user={user} data={data} now={now} run={run} startTab={workspaceTab} />
         ) : page === 'dashboard' ? (
           <Dashboard data={data} now={now} onOpen={setSelectedTaskId} onPage={goToPage} />
         ) : page === 'gantt' ? (
