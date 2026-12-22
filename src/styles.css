@@ -426,6 +426,14 @@ h1, h2, h3 { font-family: "Barlow Condensed", sans-serif; letter-spacing: 0.04em
   padding: 8px;
 }
 .quick-reminder.due { border-color: #7a2424; }
+.quick-reminder.picked,
+.session.picked,
+.check-row.picked {
+  border-color: var(--amber);
+  background: #1a160c;
+}
+.session.picked,
+.check-row.picked { padding: 6px; }
 .topbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

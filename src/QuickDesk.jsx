@@ -114,8 +114,8 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace, onOpe
             </div>
             {section === 'notes' && <QuickNotes notes={workspace.notes || []} user={user} run={run} />}
             {section === 'reminders' && <QuickReminders reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
-            {section === 'focus' && <QuickFocus workspace={workspace} now={now} run={run} />}
-            {section === 'tomorrow' && <QuickTomorrow plan={workspace.tomorrowPlan} run={run} />}
+            {section === 'focus' && <QuickFocus workspace={workspace} now={now} run={run} user={user} />}
+            {section === 'tomorrow' && <QuickTomorrow plan={workspace.tomorrowPlan} run={run} user={user} />}
             {section === 'hours' && <QuickHours now={now} onOpenHour={onOpenHour} />}
           </div>
         </div>
@@ -129,6 +129,85 @@ function canDeleteNote(note, userId) {
   if (note.userId && note.userId !== userId) return false;
   if (note.createdBy && note.createdBy !== userId) return false;
   return true;
+}
+
+function taggedByOther(item, userId) {
+  return Boolean(item?.createdBy && item.createdBy !== userId && (!item.userId || item.userId === userId));
+}
+
+function canDeleteReminder(reminder, userId) {
+  if (!reminder) return false;
+  if (reminder.userId !== userId && reminder.createdBy !== userId) return false;
+  return !taggedByOther(reminder, userId);
+}
+
+function canDeleteFocus(session, userId) {
+  if (!session || session.userId !== userId || !session.endedAt) return false;
+  return !taggedByOther(session, userId);
+}
+
+function canDeletePlanItem(item, userId) {
+  return Boolean(item) && !taggedByOther(item, userId);
+}
+
+function useDeskMenu() {
+  const [menu, setMenu] = useState(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    function close() {
+      setMenu(null);
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') close();
+    }
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+
+  function openMenu(event, id) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({
+      id,
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 180)
+    });
+  }
+
+  return { menu, setMenu, openMenu };
+}
+
+function DeskSelectBar({ count, onSelectAll, onDelete, onCancel }) {
+  return (
+    <div className="note-select-bar">
+      <span>{count} selected</span>
+      <button className="btn btn-ghost" type="button" onClick={onSelectAll}>Select all</button>
+      <button className="btn btn-danger" type="button" disabled={!count} onClick={onDelete}>Delete selected</button>
+      <button className="btn btn-ghost" type="button" onClick={onCancel}>Cancel</button>
+    </div>
+  );
+}
+
+function DeskMenu({ menu, canDelete, blockedText, pickedCount, deletableCount, onDelete, onSelectMultiple, onDeleteSelected, onDeleteAll }) {
+  if (!menu) return null;
+  return (
+    <div
+      className="note-menu"
+      style={{ left: menu.x, top: menu.y }}
+      onClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      <button type="button" disabled={!canDelete} onClick={onDelete}>Delete</button>
+      <button type="button" onClick={onSelectMultiple}>Select multiple</button>
+      <button type="button" disabled={!pickedCount} onClick={onDeleteSelected}>Delete selected</button>
+      <button type="button" disabled={!deletableCount} onClick={onDeleteAll}>Delete all</button>
+      {!canDelete && blockedText ? <p>{blockedText}</p> : null}
+    </div>
+  );
 }
 
 function QuickNotes({ notes, user, run }) {
@@ -377,40 +456,96 @@ function QuickReminders({ reminders, now, run, user, users }) {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [dueAt, setDueAt] = useState(defaultReminderValue);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const { menu, setMenu, openMenu } = useDeskMenu();
   const open = reminders.filter((item) => !item.done);
-  const done = reminders.filter((item) => item.done).slice().reverse().slice(0, 4);
+  const done = reminders.filter((item) => item.done).slice().reverse();
+  const deletableIds = reminders.filter((item) => canDeleteReminder(item, user.id)).map((item) => item.id);
+  const pickedDeletable = picked.filter((id) => deletableIds.includes(id));
+  const menuReminder = menu ? reminders.find((item) => item.id === menu.id) : null;
+
+  function togglePick(id) {
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  async function deleteIds(ids) {
+    const allowed = ids.filter((id) => deletableIds.includes(id));
+    if (!allowed.length) {
+      window.alert('You cannot delete a reminder another user tagged you in.');
+      return;
+    }
+    const label = allowed.length === 1 ? 'Delete this reminder?' : `Delete ${allowed.length} reminders?`;
+    if (!window.confirm(label)) return;
+    await run(async () => {
+      if (allowed.length === 1) await api.deleteReminder(allowed[0]);
+      else await api.deleteReminders(allowed);
+      setPicked([]);
+      setSelecting(false);
+    });
+  }
 
   return (
     <div className="quick-desk-grid">
       <div className="quick-desk-list">
+        {selecting && (
+          <DeskSelectBar
+            count={pickedDeletable.length}
+            onSelectAll={() => setPicked(deletableIds)}
+            onDelete={() => deleteIds(pickedDeletable)}
+            onCancel={() => { setSelecting(false); setPicked([]); }}
+          />
+        )}
         {open.map((reminder) => {
           const due = reminder.dueAt && new Date(reminder.dueAt).getTime() <= now;
           const audience = reminderAudience(reminder, user?.id, users);
+          const allowed = canDeleteReminder(reminder, user.id);
           return (
-            <div key={reminder.id} className={classNames('quick-reminder', due && 'due')}>
+            <div
+              key={reminder.id}
+              className={classNames('quick-reminder', due && 'due', picked.includes(reminder.id) && 'picked')}
+              onClick={() => {
+                if (selecting && allowed) togglePick(reminder.id);
+              }}
+              onContextMenu={(event) => openMenu(event, reminder.id)}
+            >
               <div>
-                <b>{reminder.title}</b>
-                <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}</div>
+                <b>{selecting ? `${picked.includes(reminder.id) ? '☑' : '☐'} ` : ''}{reminder.title}</b>
+                <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}{allowed ? '' : ' · Tagged by another user'}</div>
                 {reminder.notes && <p>{reminder.notes}</p>}
               </div>
-              <div className="row">
-                <button className="btn btn-primary" onClick={() => run(() => api.updateReminder(reminder.id, { done: true }))}>Done</button>
-                <button className="btn btn-ghost" onClick={() => run(() => api.snoozeReminder(reminder.id, { minutes: 60 }))}>1h</button>
-                <button className="btn btn-danger" onClick={() => run(() => api.deleteReminder(reminder.id))}>Delete</button>
-              </div>
+              {!selecting && (
+                <div className="row">
+                  <button className="btn btn-primary" onClick={() => run(() => api.updateReminder(reminder.id, { done: true }))}>Done</button>
+                  <button className="btn btn-ghost" onClick={() => run(() => api.snoozeReminder(reminder.id, { minutes: 60 }))}>1h</button>
+                  <button className="btn btn-danger" disabled={!allowed} onClick={() => run(() => api.deleteReminder(reminder.id))}>Delete</button>
+                </div>
+              )}
             </div>
           );
         })}
         {!open.length && <div className="empty">No open reminders.</div>}
-        {done.map((reminder) => (
-          <div key={reminder.id} className="quick-reminder">
-            <div>
-              <b>{reminder.title}</b>
-              <div className="tiny">Done · {formatDateTime(reminder.dueAt)}</div>
+        {done.map((reminder) => {
+          const allowed = canDeleteReminder(reminder, user.id);
+          return (
+            <div
+              key={reminder.id}
+              className={classNames('quick-reminder', picked.includes(reminder.id) && 'picked')}
+              onClick={() => {
+                if (selecting && allowed) togglePick(reminder.id);
+              }}
+              onContextMenu={(event) => openMenu(event, reminder.id)}
+            >
+              <div>
+                <b>{selecting ? `${picked.includes(reminder.id) ? '☑' : '☐'} ` : ''}{reminder.title}</b>
+                <div className="tiny">Done · {formatDateTime(reminder.dueAt)}{allowed ? '' : ' · Tagged by another user'}</div>
+              </div>
+              {!selecting && (
+                <button className="btn btn-ghost" onClick={() => run(() => api.updateReminder(reminder.id, { done: false }))}>Reopen</button>
+              )}
             </div>
-            <button className="btn btn-ghost" onClick={() => run(() => api.updateReminder(reminder.id, { done: false }))}>Reopen</button>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <div className="quick-desk-use">
         <MentionField
@@ -450,17 +585,75 @@ function QuickReminders({ reminders, now, run, user, users }) {
           Save reminder
         </button>
       </div>
+      <DeskMenu
+        menu={menuReminder ? menu : null}
+        canDelete={canDeleteReminder(menuReminder, user.id)}
+        blockedText="Tagged by another user. This reminder stays."
+        pickedCount={pickedDeletable.length}
+        deletableCount={deletableIds.length}
+        onDelete={() => {
+          setMenu(null);
+          deleteIds([menuReminder.id]);
+        }}
+        onSelectMultiple={() => {
+          setMenu(null);
+          setSelecting(true);
+          if (canDeleteReminder(menuReminder, user.id)) setPicked([menuReminder.id]);
+        }}
+        onDeleteSelected={() => {
+          setMenu(null);
+          deleteIds(pickedDeletable);
+        }}
+        onDeleteAll={() => {
+          setMenu(null);
+          setSelecting(true);
+          setPicked(deletableIds);
+          deleteIds(deletableIds);
+        }}
+      />
     </div>
   );
 }
 
-function QuickFocus({ workspace, now, run }) {
+function QuickFocus({ workspace, now, run, user }) {
   const running = workspace.runningFocus;
   const [intention, setIntention] = useState('');
   const [note, setNote] = useState('');
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const { menu, setMenu, openMenu } = useDeskMenu();
   const today = workspace.focusTodayMs || 0;
   const extra = running ? Math.max(0, now - new Date(running.startedAt).getTime() - (running.elapsedMs || 0)) : 0;
   const sessions = workspace.focusSessions || [];
+  const deletableIds = sessions.filter((session) => canDeleteFocus(session, user.id)).map((session) => session.id);
+  const pickedDeletable = picked.filter((id) => deletableIds.includes(id));
+  const menuSession = menu ? sessions.find((session) => session.id === menu.id) : null;
+
+  function togglePick(id) {
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  function focusBlockText(session) {
+    if (taggedByOther(session, user.id)) return 'Tagged by another user. This session stays.';
+    if (session && !session.endedAt) return 'Stop focus before deleting this session.';
+    return '';
+  }
+
+  async function deleteIds(ids) {
+    const allowed = ids.filter((id) => deletableIds.includes(id));
+    if (!allowed.length) {
+      window.alert(focusBlockText(menuSession) || 'You cannot delete a focus session another user tagged you in.');
+      return;
+    }
+    const label = allowed.length === 1 ? 'Delete this focus session?' : `Delete ${allowed.length} focus sessions?`;
+    if (!window.confirm(label)) return;
+    await run(async () => {
+      if (allowed.length === 1) await api.deleteFocus(allowed[0]);
+      else await api.deleteFocusSessions(allowed);
+      setPicked([]);
+      setSelecting(false);
+    });
+  }
 
   return (
     <div className="quick-desk-use wide">
@@ -487,36 +680,103 @@ function QuickFocus({ workspace, now, run }) {
         </>
       )}
       <div className="stack tight">
-        {sessions.slice(0, 5).map((session) => {
+        {selecting && (
+          <DeskSelectBar
+            count={pickedDeletable.length}
+            onSelectAll={() => setPicked(deletableIds)}
+            onDelete={() => deleteIds(pickedDeletable)}
+            onCancel={() => { setSelecting(false); setPicked([]); }}
+          />
+        )}
+        {sessions.map((session) => {
           const end = session.endedAt ? new Date(session.endedAt).getTime() : now;
           const ms = Math.max(0, end - new Date(session.startedAt).getTime());
+          const allowed = canDeleteFocus(session, user.id);
           return (
-            <div key={session.id} className="session">
+            <div
+              key={session.id}
+              className={classNames('session', picked.includes(session.id) && 'picked')}
+              onClick={() => {
+                if (selecting && allowed) togglePick(session.id);
+              }}
+              onContextMenu={(event) => openMenu(event, session.id)}
+            >
               <div>
-                <b>{session.intention}</b>
-                <div className="tiny">{formatDateTime(session.startedAt)} · {formatDuration(ms)}</div>
+                <b>{selecting ? `${picked.includes(session.id) ? '☑' : '☐'} ` : ''}{session.intention}</b>
+                <div className="tiny">{formatDateTime(session.startedAt)} · {formatDuration(ms)}{allowed || !session.endedAt ? '' : ' · Tagged by another user'}</div>
                 {session.note && <p>{session.note}</p>}
               </div>
-              {session.endedAt && (
-                <button className="btn btn-ghost" onClick={() => run(() => api.deleteFocus(session.id))}>Delete</button>
+              {session.endedAt && !selecting && (
+                <button className="btn btn-ghost" disabled={!allowed} onClick={() => run(() => api.deleteFocus(session.id))}>Delete</button>
               )}
             </div>
           );
         })}
       </div>
+      <DeskMenu
+        menu={menuSession ? menu : null}
+        canDelete={canDeleteFocus(menuSession, user.id)}
+        blockedText={focusBlockText(menuSession)}
+        pickedCount={pickedDeletable.length}
+        deletableCount={deletableIds.length}
+        onDelete={() => {
+          setMenu(null);
+          deleteIds([menuSession.id]);
+        }}
+        onSelectMultiple={() => {
+          setMenu(null);
+          setSelecting(true);
+          if (canDeleteFocus(menuSession, user.id)) setPicked([menuSession.id]);
+        }}
+        onDeleteSelected={() => {
+          setMenu(null);
+          deleteIds(pickedDeletable);
+        }}
+        onDeleteAll={() => {
+          setMenu(null);
+          setSelecting(true);
+          setPicked(deletableIds);
+          deleteIds(deletableIds);
+        }}
+      />
     </div>
   );
 }
 
-function QuickTomorrow({ plan, run }) {
+function QuickTomorrow({ plan, run, user }) {
   const date = tomorrowStamp();
   const [notes, setNotes] = useState(plan?.notes || '');
   const [item, setItem] = useState('');
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const { menu, setMenu, openMenu } = useDeskMenu();
   const items = plan?.items || [];
+  const deletableIds = items.filter((row) => canDeletePlanItem(row, user.id)).map((row) => row.id);
+  const pickedDeletable = picked.filter((id) => deletableIds.includes(id));
+  const menuItem = menu ? items.find((row) => row.id === menu.id) : null;
 
   useEffect(() => {
     setNotes(plan?.notes || '');
   }, [date]);
+
+  function togglePick(id) {
+    setPicked((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
+  }
+
+  async function deleteIds(ids) {
+    const allowed = ids.filter((id) => deletableIds.includes(id));
+    if (!allowed.length) {
+      window.alert('You cannot delete a tomorrow item another user tagged you in.');
+      return;
+    }
+    const label = allowed.length === 1 ? 'Delete this tomorrow item?' : `Delete ${allowed.length} tomorrow items?`;
+    if (!window.confirm(label)) return;
+    await run(async () => {
+      await api.deletePlanItems(date, allowed);
+      setPicked([]);
+      setSelecting(false);
+    });
+  }
 
   return (
     <div className="quick-desk-use wide">
@@ -525,19 +785,41 @@ function QuickTomorrow({ plan, run }) {
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What should be waiting for you tomorrow?" />
       </div>
       <div className="stack tight">
-        {items.map((row) => (
-          <label key={row.id} className="check-row">
-            <input
-              type="checkbox"
-              checked={row.done}
-              onChange={() => {
-                const next = items.map((entry) => entry.id === row.id ? { ...entry, done: !entry.done } : entry);
-                run(() => api.savePlan(date, { notes, items: next }));
+        {selecting && (
+          <DeskSelectBar
+            count={pickedDeletable.length}
+            onSelectAll={() => setPicked(deletableIds)}
+            onDelete={() => deleteIds(pickedDeletable)}
+            onCancel={() => { setSelecting(false); setPicked([]); }}
+          />
+        )}
+        {items.map((row) => {
+          const allowed = canDeletePlanItem(row, user.id);
+          return (
+            <label
+              key={row.id}
+              className={classNames('check-row', picked.includes(row.id) && 'picked')}
+              onClick={(event) => {
+                if (!selecting) return;
+                event.preventDefault();
+                if (allowed) togglePick(row.id);
               }}
-            />
-            <span className={row.done ? 'done-text' : ''}>{row.text}</span>
-          </label>
-        ))}
+              onContextMenu={(event) => openMenu(event, row.id)}
+            >
+              <input
+                type="checkbox"
+                checked={selecting ? picked.includes(row.id) : row.done}
+                disabled={selecting && !allowed}
+                onChange={() => {
+                  if (selecting) return;
+                  const next = items.map((entry) => entry.id === row.id ? { ...entry, done: !entry.done } : entry);
+                  run(() => api.savePlan(date, { notes, items: next }));
+                }}
+              />
+              <span className={row.done ? 'done-text' : ''}>{row.text}{allowed ? '' : ' · Tagged by another user'}</span>
+            </label>
+          );
+        })}
       </div>
       <div className="row plan-add">
         <input value={item} onChange={(e) => setItem(e.target.value)} placeholder="Add a tomorrow item" />
@@ -555,6 +837,32 @@ function QuickTomorrow({ plan, run }) {
         </button>
       </div>
       <button className="btn btn-primary" onClick={() => run(() => api.savePlan(date, { notes, items }))}>Save tomorrow</button>
+      <DeskMenu
+        menu={menuItem ? menu : null}
+        canDelete={canDeletePlanItem(menuItem, user.id)}
+        blockedText="Tagged by another user. This item stays."
+        pickedCount={pickedDeletable.length}
+        deletableCount={deletableIds.length}
+        onDelete={() => {
+          setMenu(null);
+          deleteIds([menuItem.id]);
+        }}
+        onSelectMultiple={() => {
+          setMenu(null);
+          setSelecting(true);
+          if (canDeletePlanItem(menuItem, user.id)) setPicked([menuItem.id]);
+        }}
+        onDeleteSelected={() => {
+          setMenu(null);
+          deleteIds(pickedDeletable);
+        }}
+        onDeleteAll={() => {
+          setMenu(null);
+          setSelecting(true);
+          setPicked(deletableIds);
+          deleteIds(deletableIds);
+        }}
+      />
     </div>
   );
 }

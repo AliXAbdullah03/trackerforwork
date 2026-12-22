@@ -54,10 +54,13 @@ export const api = {
   updateReminder: (id, body) => request(`/api/workspace/reminders/${id}`, { method: 'PATCH', body }),
   snoozeReminder: (id, body) => request(`/api/workspace/reminders/${id}/snooze`, { method: 'POST', body }),
   deleteReminder: (id) => request(`/api/workspace/reminders/${id}`, { method: 'DELETE' }),
+  deleteReminders: (ids) => request('/api/workspace/reminders/bulk-delete', { method: 'POST', body: { ids } }),
   startFocus: (body) => request('/api/workspace/focus/start', { method: 'POST', body }),
   stopFocus: (body) => request('/api/workspace/focus/stop', { method: 'POST', body }),
   deleteFocus: (id) => request(`/api/workspace/focus/${id}`, { method: 'DELETE' }),
+  deleteFocusSessions: (ids) => request('/api/workspace/focus/bulk-delete', { method: 'POST', body: { ids } }),
   savePlan: (date, body) => request(`/api/workspace/plans/${date}`, { method: 'PUT', body }),
+  deletePlanItems: (date, ids) => request(`/api/workspace/plans/${date}/items/delete`, { method: 'POST', body: { ids } }),
   dailyHours: () => request('/api/daily-hours'),
   dailyCards: (hour) => request(hour == null ? '/api/daily-cards' : `/api/daily-cards?hour=${hour}`),
   dailyStudy: (hour) => request(hour == null ? '/api/daily-cards/study' : `/api/daily-cards/study?hour=${hour}`)

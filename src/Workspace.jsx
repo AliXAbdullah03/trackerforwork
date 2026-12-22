@@ -364,7 +364,13 @@ function ReminderRow({ reminder, now, run, user, users }) {
         {reminder.done && (
           <button className="btn btn-ghost" onClick={() => run(() => api.updateReminder(reminder.id, { done: false }))}>Reopen</button>
         )}
-        <button className="btn btn-danger" onClick={() => run(() => api.deleteReminder(reminder.id))}>Delete</button>
+        <button
+          className="btn btn-danger"
+          disabled={Boolean(reminder.createdBy && reminder.createdBy !== user?.id && reminder.userId === user?.id)}
+          onClick={() => run(() => api.deleteReminder(reminder.id))}
+        >
+          Delete
+        </button>
       </div>
     </div>
   );
