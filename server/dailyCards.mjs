@@ -36,10 +36,30 @@ const QUNOOT = {
   ]
 };
 
+const HADITH_CDN = 'https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1';
+const HADITH_FALLBACK = 'https://raw.githubusercontent.com/fawazahmed0/hadith-api/1';
+const HADITH_COLLECTIONS = [
+  {
+    id: 'bukhari',
+    name: 'Sahih al-Bukhari',
+    arabic: 'ara-bukhari',
+    english: 'eng-bukhari',
+    translationSource: 'Muhsin Khan'
+  },
+  {
+    id: 'muslim',
+    name: 'Sahih Muslim',
+    arabic: 'ara-muslim',
+    english: 'eng-muslim',
+    translationSource: 'Abdul Hamid Siddiqui'
+  }
+];
+
 const cardCache = new Map();
 const studyCache = new Map();
 const cardInflight = new Map();
 const studyInflight = new Map();
+const hadithIndexCache = new Map();
 
 export function currentHourKey(now = Date.now()) {
   return Math.floor(now / 3_600_000);
@@ -149,12 +169,105 @@ async function pickHifzSurah(hourKey) {
   };
 }
 
+function dubaiDay(hourKey) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dubai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date(hourKey * 3_600_000));
+}
+
+function seededDayIndex(day, label, max) {
+  const hash = crypto.createHash('sha256').update(`${day}:${label}`).digest();
+  return hash.readUInt32BE(0) % max;
+}
+
+async function fetchHadithJson(path) {
+  const urls = [
+    `${HADITH_CDN}/${path}.min.json`,
+    `${HADITH_CDN}/${path}.json`,
+    `${HADITH_FALLBACK}/${path}.min.json`,
+    `${HADITH_FALLBACK}/${path}.json`
+  ];
+  let lastError = null;
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`Hadith source returned ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError || new Error('The daily hadith could not be loaded.');
+}
+
+async function hadithNumbers(edition) {
+  if (hadithIndexCache.has(edition)) return hadithIndexCache.get(edition);
+  const payload = await fetchHadithJson(`editions/${edition}`);
+  const numbers = (payload.hadiths || [])
+    .filter((item) => item?.hadithnumber && String(item.text || '').trim())
+    .map((item) => Number(item.hadithnumber));
+  if (!numbers.length) throw new Error('The daily hadith list could not be loaded.');
+  hadithIndexCache.set(edition, numbers);
+  return numbers;
+}
+
+function hadithText(payload) {
+  return String(payload?.hadiths?.[0]?.text || '').trim();
+}
+
+async function pickDailyHadith(hourKey) {
+  const day = dubaiDay(hourKey);
+  const collection = HADITH_COLLECTIONS[seededDayIndex(day, 'collection', HADITH_COLLECTIONS.length)];
+  const numbers = await hadithNumbers(collection.english);
+  const start = seededDayIndex(day, 'hadith', numbers.length);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const number = numbers[(start + attempt) % numbers.length];
+    const [arabic, english] = await Promise.all([
+      fetchHadithJson(`editions/${collection.arabic}/${number}`),
+      fetchHadithJson(`editions/${collection.english}/${number}`)
+    ]);
+    const arabicText = hadithText(arabic);
+    const englishText = hadithText(english);
+    if (!arabicText || !englishText) continue;
+    const row = english.hadiths[0];
+    const section = Object.values(english.metadata?.section || {})[0] || '';
+    return {
+      id: 'hadith',
+      title: 'Hadith for today',
+      day,
+      collection: collection.name,
+      number,
+      book: row?.reference?.book || null,
+      section,
+      arabic: arabicText,
+      translation: englishText,
+      translationSource: collection.translationSource
+    };
+  }
+  throw new Error('The daily hadith could not be loaded.');
+}
+
+export async function withDailyHadith(payload, hourKey = payload?.hourKey) {
+  if (!payload || !Array.isArray(payload.cards)) return payload;
+  if (payload.cards.some((card) => card.id === 'hadith')) return payload;
+  const hadith = await pickDailyHadith(hourKey);
+  return { ...payload, cards: [...payload.cards, hadith] };
+}
+
 async function buildCards(hourKey) {
-  const [ayah285, ayah286, randomAyah, hifz] = await Promise.all([
+  const [ayah285, ayah286, randomAyah, hifz, hadith] = await Promise.all([
     fetchAyah('2:285', `${ARABIC},${TRANSLATION}`),
     fetchAyah('2:286', `${ARABIC},${TRANSLATION}`),
     pickRandomAyah(hourKey),
-    pickHifzSurah(hourKey)
+    pickHifzSurah(hourKey),
+    pickDailyHadith(hourKey)
   ]);
   if (!ayah285[ARABIC] || !ayah286[ARABIC]) throw new Error('The closing ayahs of Surah Al-Baqarah could not be loaded.');
   return {
@@ -183,13 +296,19 @@ async function buildCards(hourKey) {
       {
         id: 'qunoot',
         ...QUNOOT
-      }
+      },
+      hadith
     ]
   };
 }
 
 export async function getDailyCards(hourKey = currentHourKey()) {
-  if (cardCache.has(hourKey)) return cardCache.get(hourKey);
+  if (cardCache.has(hourKey)) {
+    const cached = cardCache.get(hourKey);
+    if (cached?.cards?.some((card) => card.id === 'hadith')) return cached;
+    const upgraded = await withDailyHadith(cached, hourKey);
+    return remember(cardCache, hourKey, upgraded);
+  }
   if (cardInflight.has(hourKey)) return cardInflight.get(hourKey);
   const pending = buildCards(hourKey)
     .then((payload) => remember(cardCache, hourKey, payload))

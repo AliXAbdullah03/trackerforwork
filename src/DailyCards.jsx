@@ -13,6 +13,7 @@ export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 
   const [loading, setLoading] = useState(false);
   const touchX = useRef(null);
   const hourRef = useRef(null);
+  const lastRef = useRef(0);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -48,7 +49,7 @@ export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 
     if (!open) return undefined;
     function onKey(event) {
       if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowRight') setIndex((value) => Math.min(3, value + 1));
+      if (event.key === 'ArrowRight') setIndex((value) => Math.min(lastRef.current, value + 1));
       if (event.key === 'ArrowLeft') setIndex((value) => Math.max(0, value - 1));
     }
     window.addEventListener('keydown', onKey);
@@ -60,6 +61,7 @@ export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 
   const list = cards?.cards || [];
   const card = list[index] || null;
   const last = Math.max(0, list.length - 1);
+  lastRef.current = last;
 
   function go(next) {
     setIndex(Math.max(0, Math.min(last, next)));
@@ -86,7 +88,7 @@ export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 
       >
         <header className="daily-head">
           <div>
-            <div className="tiny">{hourLabel || 'This hour'}</div>
+            <div className="tiny">{card?.id === 'hadith' ? 'Today' : (hourLabel || 'This hour')}</div>
             <h3 id="daily-title">{card?.title || 'Daily cards'}</h3>
           </div>
           <button className="btn btn-ghost" onClick={onClose}>Close</button>
@@ -137,7 +139,7 @@ export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 
             Previous
           </button>
           <div className="daily-dots" aria-hidden="true">
-            {(list.length ? list : [0, 1, 2, 3]).map((item, dot) => (
+            {(list.length ? list : [0, 1, 2, 3, 4]).map((item, dot) => (
               <button
                 key={item.id || dot}
                 className={dot === index ? 'on' : ''}
@@ -200,6 +202,21 @@ function CardBody({ card, study }) {
         <section className="daily-note">
           <h4>Memorization note</h4>
           <p>{study?.hifzNote || (study ? 'Read each ayah, then cover the translation and recite it.' : 'Preparing a short memorization note…')}</p>
+        </section>
+      </div>
+    );
+  }
+  if (card.id === 'hadith') {
+    return (
+      <div className="daily-body">
+        <p className="daily-source">
+          {card.collection} · Hadith {card.number}
+          {card.section ? ` · ${card.section}` : ''}
+          {card.translationSource ? ` · ${card.translationSource}` : ''}
+        </p>
+        <section className="daily-ayah">
+          <p className="daily-arabic" dir="rtl" lang="ar">{card.arabic}</p>
+          <p className="daily-translation">{card.translation}</p>
         </section>
       </div>
     );

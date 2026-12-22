@@ -20,13 +20,14 @@ import {
   UPDATE_TYPES,
   USERS
 } from './constants.mjs';
-import { currentHourKey, getDailyCards, getDailyStudy } from './dailyCards.mjs';
+import { currentHourKey, getDailyCards, getDailyStudy, withDailyHadith } from './dailyCards.mjs';
 import {
   hourWindow,
   listSavedHours,
   readSavedHour,
   saveHourCards,
-  saveHourStudy
+  saveHourStudy,
+  updateHourCards
 } from './dailyHours.mjs';
 import {
   addActivity,
@@ -1647,7 +1648,17 @@ async function cardsForHour(hourKey) {
     console.error('Saved daily hour could not be read:', err.message);
     return null;
   });
-  if (saved?.cards) return saved.cards;
+  if (saved?.cards) {
+    if (saved.cards.cards?.some((card) => card.id === 'hadith')) return saved.cards;
+    try {
+      const upgraded = await withDailyHadith(saved.cards, hourKey);
+      await updateHourCards(hourKey, upgraded);
+      return upgraded;
+    } catch (err) {
+      console.error('Daily hadith could not be added:', err.message);
+      return saved.cards;
+    }
+  }
   if (hourKey !== current) throw hourError('That hour was not saved.', 404);
   const cards = await getDailyCards(hourKey);
   try {

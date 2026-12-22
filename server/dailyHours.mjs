@@ -47,6 +47,15 @@ export async function saveHourCards(hourKey, cards) {
   return db.collection('dailyHours').findOne({ hourKey });
 }
 
+export async function updateHourCards(hourKey, cards) {
+  const db = await connectDb();
+  await db.collection('dailyHours').updateOne(
+    { hourKey },
+    { $set: { cards } }
+  );
+  return db.collection('dailyHours').findOne({ hourKey });
+}
+
 export async function saveHourStudy(hourKey, study) {
   if (!study?.used) return;
   const db = await connectDb();

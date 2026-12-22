@@ -37,7 +37,7 @@ Data is stored in MongoDB Atlas, in the `work_tracker` database. The connection 
 
 ## Daily cards
 
-After sign-in, and again when the hour changes, the tracker opens four sliding cards: the last two ayahs of Surah Al-Baqarah, one ayah with its translation and tafsir, one short surah to memorize, and Dua-e-Qunoot. Quran text, the Sahih International translation, and Tafsir al-Muyassar come from AlQuran Cloud. When `NVIDIA_API_KEY` is set, the server also asks the configured NVIDIA model for a short English study note grounded in those sources. The key stays on the server and is not committed.
+After sign-in, and again when the hour changes, the tracker opens five sliding cards: the last two ayahs of Surah Al-Baqarah, one ayah with its translation and tafsir, one short surah to memorize, Dua-e-Qunoot, and one hadith for the day. Quran text, the Sahih International translation, and Tafsir al-Muyassar come from AlQuran Cloud. The daily hadith comes from Sahih al-Bukhari or Sahih Muslim, with the Muhsin Khan or Abdul Hamid Siddiqui translation. When `NVIDIA_API_KEY` is set, the server also asks the configured NVIDIA model for a short English study note grounded in those sources. The key stays on the server and is not committed.
 
 Set these in `.env` for local runs, and in the Vercel project environment for the live site:
 
