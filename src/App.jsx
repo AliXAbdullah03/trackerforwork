@@ -3,6 +3,7 @@ import { api } from './api.js';
 import GanttBoard from './GanttBoard.jsx';
 import Workspace from './Workspace.jsx';
 import QuickDesk from './QuickDesk.jsx';
+import AnalogClock from './AnalogClock.jsx';
 import {
   classNames,
   formatClock,
@@ -41,18 +42,6 @@ function pageFromPath(pathname = window.location.pathname) {
 
 function pathForPage(pageId) {
   return PAGES.find((item) => item[0] === pageId)?.[2] || '/command';
-}
-
-function shiftStamp(now) {
-  return new Date(now).toLocaleString('en-GB', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
 }
 
 export default function App() {
@@ -288,10 +277,7 @@ export default function App() {
             </h2>
           </div>
           <div className="top-actions">
-            <div className="shift-clock">
-              <span className="tiny">SHIFT CLOCK</span>
-              <b>{shiftStamp(now)}</b>
-            </div>
+            <AnalogClock now={now} />
             {myTimer && (
               <div className="timer-pill">
                 <span>{myTimer.task?.taskId}</span>
