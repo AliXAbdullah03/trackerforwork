@@ -5,7 +5,7 @@ function hourKeyNow() {
   return Math.floor(Date.now() / 3_600_000);
 }
 
-export default function DailyCards({ open, onClose }) {
+export default function DailyCards({ open, onClose, hourKey = null, hourLabel = 'This hour' }) {
   const [index, setIndex] = useState(0);
   const [cards, setCards] = useState(null);
   const [study, setStudy] = useState(null);
@@ -17,20 +17,20 @@ export default function DailyCards({ open, onClose }) {
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
-    const hourKey = hourKeyNow();
-    hourRef.current = hourKey;
+    const selectedHour = hourKey ?? hourKeyNow();
+    hourRef.current = selectedHour;
     setIndex(0);
     setError('');
     setStudy(null);
     setLoading(true);
     api
-      .dailyCards()
+      .dailyCards(selectedHour)
       .then((payload) => {
-        if (cancelled || hourRef.current !== hourKey) return;
+        if (cancelled || hourRef.current !== selectedHour) return;
         setCards(payload);
         setLoading(false);
-        return api.dailyStudy().then((notes) => {
-          if (!cancelled && hourRef.current === hourKey) setStudy(notes);
+        return api.dailyStudy(selectedHour).then((notes) => {
+          if (!cancelled && hourRef.current === selectedHour) setStudy(notes);
         });
       })
       .catch((err) => {
@@ -42,7 +42,7 @@ export default function DailyCards({ open, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, hourKey]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -86,7 +86,7 @@ export default function DailyCards({ open, onClose }) {
       >
         <header className="daily-head">
           <div>
-            <div className="tiny">This hour</div>
+            <div className="tiny">{hourLabel || 'This hour'}</div>
             <h3 id="daily-title">{card?.title || 'Daily cards'}</h3>
           </div>
           <button className="btn btn-ghost" onClick={onClose}>Close</button>
@@ -99,14 +99,15 @@ export default function DailyCards({ open, onClose }) {
             <button
               className="btn btn-primary"
               onClick={() => {
+                const selectedHour = hourKey ?? hourKeyNow();
                 setError('');
                 setLoading(true);
                 api
-                  .dailyCards()
+                  .dailyCards(selectedHour)
                   .then((payload) => {
                     setCards(payload);
                     setLoading(false);
-                    return api.dailyStudy().then(setStudy);
+                    return api.dailyStudy(selectedHour).then(setStudy);
                   })
                   .catch((err) => {
                     setError(err.message || 'The daily cards could not be loaded.');

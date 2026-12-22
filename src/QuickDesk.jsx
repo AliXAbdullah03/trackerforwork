@@ -8,7 +8,8 @@ const SECTIONS = [
   ['notes', 'Notes'],
   ['reminders', 'Reminders'],
   ['focus', 'Focus'],
-  ['tomorrow', 'Tomorrow']
+  ['tomorrow', 'Tomorrow'],
+  ['hours', 'Hours']
 ];
 
 function tomorrowStamp(from = todayStamp()) {
@@ -27,7 +28,7 @@ function defaultReminderValue() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openSection, openNonce }) {
+export default function QuickDesk({ user, data, now, run, onOpenWorkspace, onOpenHour, openSection, openNonce }) {
   const workspace = data.workspace || {};
   const [open, setOpen] = useState(false);
   const [held, setHeld] = useState(false);
@@ -93,7 +94,7 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openS
             <div className="quick-desk-head">
               <div>
                 <div className="tiny">{user.shortName} QUICK DESK</div>
-                <strong>Notes, reminders, focus, tomorrow</strong>
+                <strong>Notes, reminders, focus, tomorrow, hours</strong>
               </div>
               <button className="btn btn-ghost" onClick={() => onOpenWorkspace(section)}>
                 Open workspace
@@ -115,6 +116,7 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openS
             {section === 'reminders' && <QuickReminders reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
             {section === 'focus' && <QuickFocus workspace={workspace} now={now} run={run} />}
             {section === 'tomorrow' && <QuickTomorrow plan={workspace.tomorrowPlan} run={run} />}
+            {section === 'hours' && <QuickHours now={now} onOpenHour={onOpenHour} />}
           </div>
         </div>
       </div>
@@ -308,6 +310,63 @@ function QuickNotes({ notes, user, run }) {
             Delete all
           </button>
           {!canDeleteNote(menuNote, user.id) && <p>Tagged by another user. This note stays.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuickHours({ now, onOpenHour }) {
+  const hourKey = Math.floor(now / 3_600_000);
+  const [hours, setHours] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
+    api.dailyHours()
+      .then((payload) => {
+        if (!cancelled) setHours(payload);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || 'The saved hours could not be loaded.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hourKey]);
+
+  if (error) return <div className="empty">{error}</div>;
+  if (!hours) return <div className="empty">Loading saved hours…</div>;
+
+  return (
+    <div className="quick-hours">
+      <p className="tiny">Each saved hour keeps that hour&apos;s cards. After 24, the oldest hour leaves this row and stays in earlier hours.</p>
+      <div className="hour-strip">
+        {(hours.recent || []).map((hour) => (
+          <button
+            key={hour.hourKey}
+            type="button"
+            className={classNames('btn btn-ghost', hour.current && 'active')}
+            onClick={() => onOpenHour?.({ hourKey: hour.hourKey, label: hour.label })}
+          >
+            {hour.label}
+          </button>
+        ))}
+      </div>
+      {!!hours.preserved?.length && (
+        <div className="hour-preserved">
+          <div className="tiny">Earlier hours</div>
+          {hours.preserved.slice().reverse().map((hour) => (
+            <button
+              key={hour.hourKey}
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => onOpenHour?.({ hourKey: hour.hourKey, label: formatDateTime(hour.startedAt) })}
+            >
+              {formatDateTime(hour.startedAt)}
+            </button>
+          ))}
         </div>
       )}
     </div>

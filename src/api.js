@@ -58,6 +58,7 @@ export const api = {
   stopFocus: (body) => request('/api/workspace/focus/stop', { method: 'POST', body }),
   deleteFocus: (id) => request(`/api/workspace/focus/${id}`, { method: 'DELETE' }),
   savePlan: (date, body) => request(`/api/workspace/plans/${date}`, { method: 'PUT', body }),
-  dailyCards: () => request('/api/daily-cards'),
-  dailyStudy: () => request('/api/daily-cards/study')
+  dailyHours: () => request('/api/daily-hours'),
+  dailyCards: (hour) => request(hour == null ? '/api/daily-cards' : `/api/daily-cards?hour=${hour}`),
+  dailyStudy: (hour) => request(hour == null ? '/api/daily-cards/study' : `/api/daily-cards/study?hour=${hour}`)
 };

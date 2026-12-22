@@ -22,6 +22,13 @@ import {
 } from './constants.mjs';
 import { currentHourKey, getDailyCards, getDailyStudy } from './dailyCards.mjs';
 import {
+  hourWindow,
+  listSavedHours,
+  readSavedHour,
+  saveHourCards,
+  saveHourStudy
+} from './dailyHours.mjs';
+import {
   addActivity,
   connectDb,
   emptyDayPlan,
@@ -56,7 +63,7 @@ app.use(cookieParser());
 
 let requestChain = Promise.resolve();
 app.use((req, res, next) => {
-  if (req.path.startsWith('/api/daily-cards')) return next();
+  if (req.path.startsWith('/api/daily-cards') || req.path.startsWith('/api/daily-hours')) return next();
   const run = requestChain.then(
     () =>
       new Promise((resolve) => {
@@ -1447,19 +1454,77 @@ function formatDuration(ms) {
   return `${total}s`;
 }
 
-app.get('/api/daily-cards', requireAuth, async (_req, res, next) => {
+function hourError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function requestedHour(req) {
+  if (req.query.hour == null || req.query.hour === '') return currentHourKey();
+  const hour = Number(req.query.hour);
+  if (!Number.isInteger(hour)) throw hourError('That hour is not available.', 400);
+  return hour;
+}
+
+async function cardsForHour(hourKey) {
+  const current = currentHourKey();
+  if (!Number.isInteger(hourKey) || hourKey > current) throw hourError('That hour is not available.', 400);
+  const saved = await readSavedHour(hourKey).catch((err) => {
+    console.error('Saved daily hour could not be read:', err.message);
+    return null;
+  });
+  if (saved?.cards) return saved.cards;
+  if (hourKey !== current) throw hourError('That hour was not saved.', 404);
+  const cards = await getDailyCards(hourKey);
   try {
-    res.json(await getDailyCards(currentHourKey()));
+    const stored = await saveHourCards(hourKey, cards);
+    return stored?.cards || cards;
   } catch (err) {
+    console.error('Daily hour could not be saved:', err.message);
+    return cards;
+  }
+}
+
+async function studyForHour(hourKey) {
+  await cardsForHour(hourKey);
+  const saved = await readSavedHour(hourKey).catch(() => null);
+  if (saved?.study?.used) return saved.study;
+  const study = await getDailyStudy(hourKey);
+  try {
+    await saveHourStudy(hourKey, study);
+  } catch (err) {
+    console.error('Daily study hour could not be saved:', err.message);
+  }
+  return study;
+}
+
+app.get('/api/daily-hours', requireAuth, async (_req, res, next) => {
+  try {
+    await cardsForHour(currentHourKey());
+    res.json(hourWindow(await listSavedHours(), currentHourKey()));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('Daily hours unavailable:', err.message);
+    res.status(502).json({ error: 'The saved hours could not be loaded.' });
+  }
+});
+
+app.get('/api/daily-cards', requireAuth, async (req, res, next) => {
+  try {
+    res.json(await cardsForHour(requestedHour(req)));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     console.error('Daily cards unavailable:', err.message);
     res.status(502).json({ error: 'The daily cards could not be loaded.' });
   }
 });
 
-app.get('/api/daily-cards/study', requireAuth, async (_req, res, next) => {
+app.get('/api/daily-cards/study', requireAuth, async (req, res, next) => {
   try {
-    res.json(await getDailyStudy(currentHourKey()));
+    res.json(await studyForHour(requestedHour(req)));
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });

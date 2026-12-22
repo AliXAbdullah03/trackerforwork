@@ -96,6 +96,7 @@ export async function connectDb() {
   await dbHandle.collection('workspaceReminders').createIndex({ userId: 1, dueAt: 1 });
   await dbHandle.collection('focusSessions').createIndex({ userId: 1, startedAt: -1 });
   await dbHandle.collection('dayPlans').createIndex({ userId: 1, date: 1 }, { unique: true });
+  await dbHandle.collection('dailyHours').createIndex({ hourKey: 1 }, { unique: true });
   const projectCount = await dbHandle.collection('projects').countDocuments();
   if (!projectCount) {
     await replaceAll(dbHandle.collection('projects'), seedProjects());

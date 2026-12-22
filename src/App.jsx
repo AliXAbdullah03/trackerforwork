@@ -70,6 +70,7 @@ export default function App() {
   const [noteClipOpen, setNoteClipOpen] = useState(false);
   const [noteClipPinned, setNoteClipPinned] = useState(false);
   const [dailyOpen, setDailyOpen] = useState(false);
+  const [dailyView, setDailyView] = useState({ hourKey: null, label: 'This hour' });
   const noteClipPinnedRef = useRef(false);
   noteClipPinnedRef.current = noteClipPinned;
 
@@ -114,11 +115,13 @@ export default function App() {
       return undefined;
     }
     let hour = Math.floor(Date.now() / 3_600_000);
+    setDailyView({ hourKey: hour, label: 'This hour' });
     setDailyOpen(true);
     const id = setInterval(() => {
       const next = Math.floor(Date.now() / 3_600_000);
       if (next !== hour) {
         hour = next;
+        setDailyView({ hourKey: next, label: 'This hour' });
         setDailyOpen(true);
       }
     }, 15000);
@@ -293,6 +296,10 @@ export default function App() {
           run={run}
           openSection={deskRequest.section}
           openNonce={deskRequest.nonce}
+          onOpenHour={(hour) => {
+            setDailyView({ hourKey: hour.hourKey, label: hour.label || 'Saved hour' });
+            setDailyOpen(true);
+          }}
           onOpenWorkspace={(section) => {
             if (section === 'notes') {
               setNoteClipOpen(true);
@@ -335,7 +342,10 @@ export default function App() {
             <button
               className={classNames('btn btn-ghost', dailyOpen && 'active')}
               aria-pressed={dailyOpen}
-              onClick={() => setDailyOpen(true)}
+              onClick={() => {
+                setDailyView({ hourKey: Math.floor(Date.now() / 3_600_000), label: 'This hour' });
+                setDailyOpen(true);
+              }}
             >
               Daily
             </button>
@@ -430,7 +440,12 @@ export default function App() {
           <Settings user={user} meta={meta} onLogout={signOut} run={run} />
         )}
       </main>
-      <DailyCards open={dailyOpen} onClose={() => setDailyOpen(false)} />
+      <DailyCards
+        open={dailyOpen}
+        hourKey={dailyView.hourKey}
+        hourLabel={dailyView.label}
+        onClose={() => setDailyOpen(false)}
+      />
       <NoteClip
         user={user}
         notes={data.workspace?.notes || []}

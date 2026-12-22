@@ -364,6 +364,12 @@ h1, h2, h3 { font-family: "Barlow Condensed", sans-serif; letter-spacing: 0.04em
   text-transform: uppercase;
 }
 .quick-desk-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.quick-hours { display: grid; gap: 10px; }
+.quick-hours p { margin: 0; color: var(--muted); }
+.hour-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.hour-strip .btn { min-width: 44px; justify-content: center; }
+.hour-preserved { display: grid; gap: 6px; }
+.hour-preserved .btn { justify-content: flex-start; }
 .quick-desk-grid {
   display: grid;
   grid-template-columns: 0.9fr 1.1fr;
