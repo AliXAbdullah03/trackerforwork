@@ -67,3 +67,12 @@ export async function saveHourStudy(hourKey, study) {
     { $set: { study } }
   );
 }
+
+export async function updateHourStudy(hourKey, study) {
+  if (!study?.used) return;
+  const db = await connectDb();
+  await db.collection('dailyHours').updateOne(
+    { hourKey },
+    { $set: { study } }
+  );
+}

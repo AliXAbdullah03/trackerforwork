@@ -218,6 +218,10 @@ function CardBody({ card, study }) {
           <p className="daily-arabic" dir="rtl" lang="ar">{card.arabic}</p>
           <p className="daily-translation">{card.translation}</p>
         </section>
+        <section className="daily-note">
+          <h4>Explanation</h4>
+          <p>{study?.hadithStudy || (study ? 'The translation above is what this hadith states.' : 'Preparing a short explanation…')}</p>
+        </section>
       </div>
     );
   }

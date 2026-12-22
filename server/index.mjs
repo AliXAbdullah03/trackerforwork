@@ -20,14 +20,15 @@ import {
   UPDATE_TYPES,
   USERS
 } from './constants.mjs';
-import { currentHourKey, getDailyCards, getDailyStudy, withDailyHadith } from './dailyCards.mjs';
+import { currentHourKey, getDailyCards, getDailyStudy, withDailyHadith, withHadithStudy } from './dailyCards.mjs';
 import {
   hourWindow,
   listSavedHours,
   readSavedHour,
   saveHourCards,
   saveHourStudy,
-  updateHourCards
+  updateHourCards,
+  updateHourStudy
 } from './dailyHours.mjs';
 import {
   addActivity,
@@ -1673,7 +1674,18 @@ async function cardsForHour(hourKey) {
 async function studyForHour(hourKey) {
   await cardsForHour(hourKey);
   const saved = await readSavedHour(hourKey).catch(() => null);
-  if (saved?.study?.used) return saved.study;
+  if (saved?.study?.used && saved.study.hadithStudy) return saved.study;
+  if (saved?.study?.used) {
+    const upgraded = await withHadithStudy(saved.study, hourKey);
+    if (upgraded.hadithStudy) {
+      try {
+        await updateHourStudy(hourKey, upgraded);
+      } catch (err) {
+        console.error('Daily hadith explanation could not be saved:', err.message);
+      }
+    }
+    return upgraded;
+  }
   const study = await getDailyStudy(hourKey);
   try {
     await saveHourStudy(hourKey, study);

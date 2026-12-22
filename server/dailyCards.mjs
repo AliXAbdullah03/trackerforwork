@@ -349,8 +349,9 @@ function parseStudy(text) {
     const parsed = JSON.parse(text.slice(start, end + 1));
     const ayahStudy = String(parsed.ayahStudy || '').trim();
     const hifzNote = String(parsed.hifzNote || '').trim();
-    if (!ayahStudy && !hifzNote) return null;
-    return { ayahStudy, hifzNote };
+    const hadithStudy = String(parsed.hadithStudy || '').trim();
+    if (!ayahStudy && !hifzNote && !hadithStudy) return null;
+    return { ayahStudy, hifzNote, hadithStudy };
   } catch {
     return null;
   }
@@ -359,6 +360,7 @@ function parseStudy(text) {
 async function requestNvidia(config, cards, maxTokens) {
   const ayah = cards.cards.find((card) => card.id === 'ayah');
   const hifz = cards.cards.find((card) => card.id === 'hifz');
+  const hadith = cards.cards.find((card) => card.id === 'hadith');
   const payload = {
     model: config.model,
     stream: false,
@@ -375,7 +377,7 @@ async function requestNvidia(config, cards, maxTokens) {
       {
         role: 'user',
         content: JSON.stringify({
-          task: 'Reply with exactly {"ayahStudy":"...","hifzNote":"..."}. ayahStudy: 2 or 3 sentences explaining the ayah from the supplied translation and Tafsir al-Muyassar. hifzNote: 2 sentences on the meaning of the surah and one memorization cue taken from the supplied ayahs. If a supplied text is missing, say that the note is limited to the translation.',
+          task: 'Reply with exactly {"ayahStudy":"...","hifzNote":"...","hadithStudy":"..."}. ayahStudy: 2 or 3 sentences explaining the ayah from the supplied translation and Tafsir al-Muyassar. hifzNote: 2 sentences on the meaning of the surah and one memorization cue taken from the supplied ayahs. hadithStudy: 3 or 4 sentences stating only what the supplied hadith says, including who narrated it if the translation says so. Do not add other hadiths, legal rulings, or details missing from the supplied hadith. Do not comment on the translation. If a supplied text is missing, say that the note is limited to the translation.',
           ayah: {
             reference: `${ayah.surahName} ${ayah.surah}:${ayah.ayah}`,
             arabic: ayah.arabic,
@@ -385,7 +387,12 @@ async function requestNvidia(config, cards, maxTokens) {
           surah: {
             name: hifz.name,
             ayahs: hifz.ayahs.map((item) => ({ ayah: item.ayah, arabic: item.arabic, translation: item.translation }))
-          }
+          },
+          hadith: hadith ? {
+            reference: `${hadith.collection} ${hadith.number}`,
+            arabic: hadith.arabic,
+            translation: hadith.translation
+          } : null
         })
       }
     ]
@@ -440,18 +447,117 @@ async function buildStudy(hourKey) {
     result = await requestNvidia(config, cards, Math.max(config.maxTokens * 2, 2048));
     parsed = parseStudy(result.text);
   }
-  if (!parsed) return { hourKey, used: false, ayahStudy: '', hifzNote: '' };
-  return { hourKey, used: true, ...parsed };
+  if (!parsed) return { hourKey, used: false, ayahStudy: '', hifzNote: '', hadithStudy: '' };
+  return { hourKey, used: true, ayahStudy: parsed.ayahStudy || '', hifzNote: parsed.hifzNote || '', hadithStudy: parsed.hadithStudy || '' };
+}
+
+async function buildHadithStudy(hourKey) {
+  const config = nvidiaConfig();
+  if (!config) return '';
+  const cards = await getDailyCards(hourKey);
+  const hadith = cards.cards.find((card) => card.id === 'hadith');
+  if (!hadith) return '';
+  const payload = {
+    model: config.model,
+    stream: false,
+    max_tokens: Math.max(config.maxTokens, 1024),
+    temperature: config.temperature,
+    top_p: config.topP,
+    reasoning_effort: config.reasoningEffort,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You explain a hadith in short English. Use only the Arabic and English supplied in the user message. Do not invent wording, other hadiths, legal rulings, or details that are not in the supplied text. Reply with one JSON object and no other keys.'
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          task: 'Reply with exactly {"hadithStudy":"..."}. hadithStudy: 3 or 4 sentences stating only what this hadith says, including who narrated it if the translation says so. Do not comment on the translation, and do not add an ending that is not in the supplied text.',
+          hadith: {
+            reference: `${hadith.collection} ${hadith.number}`,
+            arabic: hadith.arabic,
+            translation: hadith.translation
+          }
+        })
+      }
+    ]
+  };
+  let result = await requestHadithNvidia(config, payload);
+  let parsed = parseStudy(result.text);
+  if (!parsed?.hadithStudy && (result.finishReason === 'length' || !result.text)) {
+    result = await requestHadithNvidia(config, { ...payload, max_tokens: Math.max(config.maxTokens * 2, 2048) });
+    parsed = parseStudy(result.text);
+  }
+  return parsed?.hadithStudy || '';
+}
+
+async function requestHadithNvidia(config, payload) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    try {
+      const res = await fetch(config.url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${config.key}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = JSON.stringify(body).replace(/nvapi-[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 300);
+        console.error('NVIDIA request failed:', res.status, detail);
+        const err = new Error(`NVIDIA returned ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const choice = body?.choices?.[0] || {};
+      return {
+        text: readMessageText(choice.message),
+        finishReason: choice.finish_reason || ''
+      };
+    } catch (err) {
+      lastError = err;
+      if (err.status !== 503 || attempt === 2) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
+export async function withHadithStudy(study, hourKey = study?.hourKey) {
+  if (study?.hadithStudy) return study;
+  try {
+    const hadithStudy = await buildHadithStudy(hourKey);
+    if (!hadithStudy) return { ...study, hadithStudy: '' };
+    return { ...study, hourKey, used: true, hadithStudy };
+  } catch (err) {
+    console.error('Daily hadith explanation unavailable:', err.message);
+    return { ...study, hadithStudy: '' };
+  }
 }
 
 export async function getDailyStudy(hourKey = currentHourKey()) {
-  if (studyCache.has(hourKey)) return studyCache.get(hourKey);
+  if (studyCache.has(hourKey)) {
+    const cached = studyCache.get(hourKey);
+    if (cached?.hadithStudy) return cached;
+    const upgraded = await withHadithStudy(cached, hourKey);
+    if (upgraded.hadithStudy) remember(studyCache, hourKey, upgraded);
+    return upgraded;
+  }
   if (studyInflight.has(hourKey)) return studyInflight.get(hourKey);
   const pending = buildStudy(hourKey)
     .then((payload) => (payload.used ? remember(studyCache, hourKey, payload) : payload))
     .catch((err) => {
       console.error('Daily study note unavailable:', err.message);
-      return { hourKey, used: false, ayahStudy: '', hifzNote: '' };
+      return { hourKey, used: false, ayahStudy: '', hifzNote: '', hadithStudy: '' };
     })
     .finally(() => studyInflight.delete(hourKey));
   studyInflight.set(hourKey, pending);
