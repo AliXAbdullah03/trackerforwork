@@ -215,8 +215,13 @@ function CardBody({ card, study }) {
           {card.translationSource ? ` · ${card.translationSource}` : ''}
         </p>
         <section className="daily-ayah">
-          <p className="daily-arabic" dir="rtl" lang="ar">{card.arabic}</p>
-          <p className="daily-translation">{card.translation}</p>
+          {(card.parts?.length ? card.parts : [{ number: card.number, arabic: card.arabic, translation: card.translation }]).map((part, index, parts) => (
+            <div className="daily-hadith-part" key={`${part.number}-${index}`}>
+              {parts.length > 1 && <p className="daily-ayah-no">Part {index + 1} · Hadith {part.number}</p>}
+              <p className="daily-arabic" dir="rtl" lang="ar">{part.arabic}</p>
+              <p className="daily-translation">{part.translation}</p>
+            </div>
+          ))}
         </section>
         <section className="daily-note">
           <h4>Explanation</h4>

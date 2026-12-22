@@ -59,7 +59,7 @@ const cardCache = new Map();
 const studyCache = new Map();
 const cardInflight = new Map();
 const studyInflight = new Map();
-const hadithIndexCache = new Map();
+const hadithEditionCache = new Map();
 
 export function currentHourKey(now = Date.now()) {
   return Math.floor(now / 3_600_000);
@@ -183,7 +183,7 @@ function seededDayIndex(day, label, max) {
   return hash.readUInt32BE(0) % max;
 }
 
-async function fetchHadithJson(path) {
+async function fetchHadithJson(path, timeoutMs = 15000) {
   const urls = [
     `${HADITH_CDN}/${path}.min.json`,
     `${HADITH_CDN}/${path}.json`,
@@ -193,7 +193,7 @@ async function fetchHadithJson(path) {
   let lastError = null;
   for (const url of urls) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error(`Hadith source returned ${res.status}`);
@@ -207,58 +207,202 @@ async function fetchHadithJson(path) {
   throw lastError || new Error('The daily hadith could not be loaded.');
 }
 
-async function hadithNumbers(edition) {
-  if (hadithIndexCache.has(edition)) return hadithIndexCache.get(edition);
-  const payload = await fetchHadithJson(`editions/${edition}`);
-  const numbers = (payload.hadiths || [])
-    .filter((item) => item?.hadithnumber && String(item.text || '').trim())
-    .map((item) => Number(item.hadithnumber));
-  if (!numbers.length) throw new Error('The daily hadith list could not be loaded.');
-  hadithIndexCache.set(edition, numbers);
-  return numbers;
+async function hadithEdition(edition) {
+  if (hadithEditionCache.has(edition)) return hadithEditionCache.get(edition);
+  const payload = await fetchHadithJson(`editions/${edition}`, 25000);
+  const rows = [];
+  const byNumber = new Map();
+  for (const item of payload.hadiths || []) {
+    if (item?.hadithnumber == null) continue;
+    const row = {
+      number: item.hadithnumber,
+      text: String(item.text || '').trim(),
+      book: item.reference?.book ?? null
+    };
+    rows.push(row);
+    byNumber.set(String(row.number), row);
+  }
+  if (!rows.length) throw new Error('The daily hadith list could not be loaded.');
+  const editionData = {
+    rows,
+    byNumber,
+    sections: payload.metadata?.sections || payload.metadata?.section || {}
+  };
+  hadithEditionCache.set(edition, editionData);
+  return editionData;
 }
 
-function hadithText(payload) {
-  return String(payload?.hadiths?.[0]?.text || '').trim();
+function translationMissing(english) {
+  const text = String(english || '').trim();
+  if (!text) return true;
+  const lower = text.toLowerCase();
+  if (lower.includes('not translated')) return true;
+  return /^(see (previous|hadith|translation)|as above\b|narration about the chain)/.test(lower);
+}
+
+function pointsForward(english) {
+  return /see (the )?(next|following) hadith/i.test(english || '');
+}
+
+function hadithDependsOnAnother(english, arabic) {
+  const text = String(english || '').trim();
+  const arabicText = String(arabic || '').trim();
+  if (!text || !arabicText) return true;
+  const lower = text.toLowerCase();
+  if (translationMissing(text)) return true;
+  if (pointsForward(text) || /continued from above|see (the )?previous hadith/i.test(text)) return true;
+  if (text.length < 180 && /see hadith/i.test(text) && !/^narrated\b/i.test(text)) return true;
+  if (/\bas above\b|\babove mentioned\b|\bthe same as no\.?\b|\bsimilarly--as\b|\(as above/i.test(text)) return true;
+  if (text.length < 280 && /\blike this\b|\bmentioned above\b|\bsame authorit/i.test(text)) return true;
+  if (/^(the same hadith|the same narrator|the same narration|the above hadith|a similar hadith|a hadith like|this hadith has been|this hadith has also|this hadith is|another hadith similar)\b/i.test(text)) {
+    return true;
+  }
+  if (
+    text.length < 420 &&
+    /(same hadith|above hadith|similar hadith|hadith like this|this hadith has been|purport of the hadith|narrated the hadith|different chain|another chain|same chain|like the one narrated|with this addition|with the addition|narrated it on the same)/i.test(text)
+  ) {
+    return true;
+  }
+  if (text.length < 220 && /\badded:/i.test(text) && !/^narrated\b/i.test(text)) return true;
+  if (/(وساق الحديث|وساقوا الحديث|فاقتص الحديث|كنحو حديث)/.test(arabicText)) return true;
+  if (/^(وبإسناده|وبهذا الإسناد)/.test(arabicText)) return true;
+  if (arabicText.length < 280 && text.length < 200 && /(نحوه|مثله|بهذا|بذلك)/.test(arabicText)) return true;
+  return false;
+}
+
+function neighborIndex(rows, arabic, index, direction) {
+  for (let cursor = index + direction; cursor >= 0 && cursor < rows.length; cursor += direction) {
+    const english = rows[cursor].text;
+    const arabicText = arabic.byNumber.get(String(rows[cursor].number))?.text || '';
+    if (english || arabicText) return cursor;
+  }
+  return -1;
+}
+
+function hadithNumberLabel(parts) {
+  if (parts.length === 1) return parts[0].number;
+  return `${parts[0].number}–${parts[parts.length - 1].number}`;
+}
+
+async function assembleHadith(collection, number, day) {
+  const [english, arabic] = await Promise.all([
+    hadithEdition(collection.english),
+    hadithEdition(collection.arabic)
+  ]);
+  const index = english.rows.findIndex((row) => String(row.number) === String(number));
+  if (index < 0) return null;
+  const arabicOf = (rowIndex) => arabic.byNumber.get(String(english.rows[rowIndex].number))?.text || '';
+  const dependsAt = (rowIndex) => hadithDependsOnAnother(english.rows[rowIndex].text, arabicOf(rowIndex));
+  const usableAnchor = (rowIndex) =>
+    Boolean(english.rows[rowIndex].text) &&
+    Boolean(arabicOf(rowIndex)) &&
+    !translationMissing(english.rows[rowIndex].text) &&
+    !hadithDependsOnAnother(english.rows[rowIndex].text, arabicOf(rowIndex));
+
+  if (!english.rows[index].text || !arabicOf(index) || /not translated/i.test(english.rows[index].text)) return null;
+
+  let start = index;
+  const leansForward = pointsForward(english.rows[index].text);
+  if (!usableAnchor(index) && !leansForward) {
+    let cursor = index;
+    let found = false;
+    while (cursor > 0) {
+      const previous = neighborIndex(english.rows, arabic, cursor, -1);
+      if (previous < 0) break;
+      cursor = previous;
+      if (usableAnchor(cursor)) {
+        start = cursor;
+        found = true;
+        break;
+      }
+    }
+    if (!found) return null;
+  }
+
+  while (start > 0) {
+    const previous = neighborIndex(english.rows, arabic, start, -1);
+    if (previous < 0 || !pointsForward(english.rows[previous].text)) break;
+    start = previous;
+  }
+
+  let end = index;
+  while (end < english.rows.length - 1) {
+    const next = neighborIndex(english.rows, arabic, end, 1);
+    if (next < 0) break;
+    const currentEnglish = english.rows[end].text;
+    const includeNext = dependsAt(next) || pointsForward(currentEnglish);
+    if (!includeNext) break;
+    end = next;
+  }
+
+  const parts = [];
+  for (let cursor = start; cursor <= end; cursor += 1) {
+    const row = english.rows[cursor];
+    const arabicText = arabicOf(cursor);
+    if (!row.text && !arabicText) continue;
+    if (!arabicText) return null;
+    if (/not translated/i.test(row.text)) return null;
+    parts.push({
+      number: row.number,
+      arabic: arabicText,
+      translation: row.text || 'The source translation for this part is missing.'
+    });
+  }
+  if (!parts.length || parts.length > 12 || translationMissing(parts[0].translation)) return null;
+
+  const book = english.rows[start].book;
+  const translation = parts
+    .map((part) => (parts.length === 1 ? part.translation : `Hadith ${part.number}: ${part.translation}`))
+    .join('\n\n');
+  return {
+    id: 'hadith',
+    title: 'Hadith for today',
+    day,
+    collection: collection.name,
+    number: hadithNumberLabel(parts),
+    book,
+    section: english.sections?.[String(book)] || '',
+    arabic: parts.map((part) => part.arabic).join('\n\n'),
+    translation,
+    translationSource: collection.translationSource,
+    parts,
+    complete: true
+  };
 }
 
 async function pickDailyHadith(hourKey) {
   const day = dubaiDay(hourKey);
   const collection = HADITH_COLLECTIONS[seededDayIndex(day, 'collection', HADITH_COLLECTIONS.length)];
-  const numbers = await hadithNumbers(collection.english);
+  const english = await hadithEdition(collection.english);
+  const numbers = english.rows.filter((row) => row.text).map((row) => row.number);
+  if (!numbers.length) throw new Error('The daily hadith list could not be loaded.');
   const start = seededDayIndex(day, 'hadith', numbers.length);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
     const number = numbers[(start + attempt) % numbers.length];
-    const [arabic, english] = await Promise.all([
-      fetchHadithJson(`editions/${collection.arabic}/${number}`),
-      fetchHadithJson(`editions/${collection.english}/${number}`)
-    ]);
-    const arabicText = hadithText(arabic);
-    const englishText = hadithText(english);
-    if (!arabicText || !englishText) continue;
-    const row = english.hadiths[0];
-    const section = Object.values(english.metadata?.section || {})[0] || '';
-    return {
-      id: 'hadith',
-      title: 'Hadith for today',
-      day,
-      collection: collection.name,
-      number,
-      book: row?.reference?.book || null,
-      section,
-      arabic: arabicText,
-      translation: englishText,
-      translationSource: collection.translationSource
-    };
+    const hadith = await assembleHadith(collection, number, day);
+    if (hadith) return hadith;
   }
   throw new Error('The daily hadith could not be loaded.');
 }
 
+export function sameHadithText(before, after) {
+  return Boolean(before && after && before.arabic === after.arabic && before.translation === after.translation);
+}
+
+export function hadithCardReady(card) {
+  return Boolean(card?.complete && Array.isArray(card.parts) && card.parts.length);
+}
+
 export async function withDailyHadith(payload, hourKey = payload?.hourKey) {
   if (!payload || !Array.isArray(payload.cards)) return payload;
-  if (payload.cards.some((card) => card.id === 'hadith')) return payload;
+  const existing = payload.cards.find((card) => card.id === 'hadith');
+  if (hadithCardReady(existing)) return payload;
   const hadith = await pickDailyHadith(hourKey);
-  return { ...payload, cards: [...payload.cards, hadith] };
+  const cards = existing
+    ? payload.cards.map((card) => (card.id === 'hadith' ? hadith : card))
+    : [...payload.cards, hadith];
+  if (!sameHadithText(existing, hadith)) studyCache.delete(hourKey);
+  return { ...payload, cards };
 }
 
 async function buildCards(hourKey) {
@@ -305,7 +449,8 @@ async function buildCards(hourKey) {
 export async function getDailyCards(hourKey = currentHourKey()) {
   if (cardCache.has(hourKey)) {
     const cached = cardCache.get(hourKey);
-    if (cached?.cards?.some((card) => card.id === 'hadith')) return cached;
+    const hadith = cached?.cards?.find((card) => card.id === 'hadith');
+    if (hadithCardReady(hadith)) return cached;
     const upgraded = await withDailyHadith(cached, hourKey);
     return remember(cardCache, hourKey, upgraded);
   }
@@ -377,7 +522,7 @@ async function requestNvidia(config, cards, maxTokens) {
       {
         role: 'user',
         content: JSON.stringify({
-          task: 'Reply with exactly {"ayahStudy":"...","hifzNote":"...","hadithStudy":"..."}. ayahStudy: 2 or 3 sentences explaining the ayah from the supplied translation and Tafsir al-Muyassar. hifzNote: 2 sentences on the meaning of the surah and one memorization cue taken from the supplied ayahs. hadithStudy: 3 or 4 sentences stating only what the supplied hadith says, including who narrated it if the translation says so. Do not add other hadiths, legal rulings, or details missing from the supplied hadith. Do not comment on the translation. If a supplied text is missing, say that the note is limited to the translation.',
+          task: 'Reply with exactly {"ayahStudy":"...","hifzNote":"...","hadithStudy":"..."}. ayahStudy: 2 or 3 sentences explaining the ayah from the supplied translation and Tafsir al-Muyassar. hifzNote: 2 sentences on the meaning of the surah and one memorization cue taken from the supplied ayahs. hadithStudy: 3 or 4 sentences stating only what the supplied hadith says, including who narrated it if the translation says so. If more than one part is supplied, state what those parts say together. Do not add other hadiths, legal rulings, or details missing from the supplied hadith. Do not comment on the translation. If a supplied text is missing, say that the note is limited to the translation.',
           ayah: {
             reference: `${ayah.surahName} ${ayah.surah}:${ayah.ayah}`,
             arabic: ayah.arabic,
@@ -473,7 +618,7 @@ async function buildHadithStudy(hourKey) {
       {
         role: 'user',
         content: JSON.stringify({
-          task: 'Reply with exactly {"hadithStudy":"..."}. hadithStudy: 3 or 4 sentences stating only what this hadith says, including who narrated it if the translation says so. Do not comment on the translation, and do not add an ending that is not in the supplied text.',
+          task: 'Reply with exactly {"hadithStudy":"..."}. hadithStudy: 3 or 4 sentences stating only what this hadith says, including who narrated it if the translation says so. If more than one part is supplied, state what those parts say together. Do not comment on the translation, and do not add an ending that is not in the supplied text.',
           hadith: {
             reference: `${hadith.collection} ${hadith.number}`,
             arabic: hadith.arabic,

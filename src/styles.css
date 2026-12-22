@@ -1306,6 +1306,12 @@ tr.clickable:hover { background: #1d242c; }
   border-radius: var(--radius);
   background: var(--panel-2);
 }
+.daily-hadith-part { display: grid; gap: 4px; }
+.daily-hadith-part + .daily-hadith-part {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
 .daily-ayah-no {
   margin: 0;
   color: var(--amber);

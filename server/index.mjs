@@ -20,7 +20,7 @@ import {
   UPDATE_TYPES,
   USERS
 } from './constants.mjs';
-import { currentHourKey, getDailyCards, getDailyStudy, withDailyHadith, withHadithStudy } from './dailyCards.mjs';
+import { currentHourKey, getDailyCards, getDailyStudy, hadithCardReady, sameHadithText, withDailyHadith, withHadithStudy } from './dailyCards.mjs';
 import {
   hourWindow,
   listSavedHours,
@@ -1650,10 +1650,15 @@ async function cardsForHour(hourKey) {
     return null;
   });
   if (saved?.cards) {
-    if (saved.cards.cards?.some((card) => card.id === 'hadith')) return saved.cards;
+    const existing = saved.cards.cards?.find((card) => card.id === 'hadith');
+    if (hadithCardReady(existing)) return saved.cards;
     try {
       const upgraded = await withDailyHadith(saved.cards, hourKey);
       await updateHourCards(hourKey, upgraded);
+      const next = upgraded.cards?.find((card) => card.id === 'hadith');
+      if (!sameHadithText(existing, next) && saved.study?.hadithStudy) {
+        await updateHourStudy(hourKey, { ...saved.study, hadithStudy: '' });
+      }
       return upgraded;
     } catch (err) {
       console.error('Daily hadith could not be added:', err.message);
