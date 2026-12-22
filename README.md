@@ -23,6 +23,7 @@ Change the password in **Settings** after the first login.
 ## What it covers
 
 - Login for Ali and Issam
+- **Workspace** with proper notes, focus sessions, tomorrow notes, and reminders
 - **New task** with module, priority, status, dates, urgent flag, blocker, remarks, next action, and action type
 - Automatic task IDs (`A-001`, `I-001`)
 - Per-task timer: start, stop, session notes, manual time
@@ -30,5 +31,6 @@ Change the password in **Settings** after the first login.
 - Module pages under Tayseer: Header, Master landing page, HR, Finance, Procurement, Inventory, Operations, Documents, IT & Admin, AI, and Management
 - System update register with acknowledgement
 - Time report and CSV export
+- Private workspace for each person: notes, focus time, today/tomorrow plans, and reminders
 
 Data is stored in MongoDB Atlas, in the `work_tracker` database. The connection string lives in `.env` and is not committed.

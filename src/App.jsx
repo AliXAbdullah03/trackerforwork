@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import GanttBoard from './GanttBoard.jsx';
+import Workspace from './Workspace.jsx';
 import {
   classNames,
   formatClock,
@@ -15,6 +16,7 @@ import {
 } from './utils.js';
 
 const PAGES = [
+  ['workspace', '00  Workspace', '/workspace'],
   ['dashboard', '01  Command', '/command'],
   ['gantt', '02  Gantt board', '/gantt-board'],
   ['tasks', '03  My queue', '/my-queue'],
@@ -141,6 +143,7 @@ export default function App() {
 
   const selectedTask = data?.tasks.find((t) => t.id === selectedTaskId) || null;
   const myTimer = data?.timers?.[user?.id] || null;
+  const myFocus = data?.workspace?.runningFocus || null;
   const finishTask = finish ? data?.tasks.find((t) => t.id === finish.taskId) || null : null;
 
   async function run(fn) {
@@ -285,6 +288,15 @@ export default function App() {
                 </button>
               </div>
             )}
+            {myFocus && (
+              <div className="timer-pill">
+                <span>FOCUS</span>
+                <strong>{formatClock(now - new Date(myFocus.startedAt).getTime())}</strong>
+                <button className="btn btn-ghost" onClick={() => goToPage('workspace')}>
+                  Open
+                </button>
+              </div>
+            )}
             <button
               className={classNames('btn btn-ghost', chatOpen && 'active')}
               aria-pressed={chatOpen}
@@ -317,6 +329,8 @@ export default function App() {
             onBack={() => setSelectedModule(null)}
             onOpen={setSelectedTaskId}
           />
+        ) : page === 'workspace' ? (
+          <Workspace user={user} data={data} now={now} run={run} />
         ) : page === 'dashboard' ? (
           <Dashboard data={data} now={now} onOpen={setSelectedTaskId} onPage={goToPage} />
         ) : page === 'gantt' ? (

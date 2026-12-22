@@ -45,5 +45,16 @@ export const api = {
   deleteProject: (id) => request(`/api/projects/${id}`, { method: 'DELETE' }),
   createUpdate: (body) => request('/api/updates', { method: 'POST', body }),
   patchUpdate: (id, body) => request(`/api/updates/${id}`, { method: 'PATCH', body }),
-  ackUpdate: (id, body) => request(`/api/updates/${id}/ack`, { method: 'POST', body })
+  ackUpdate: (id, body) => request(`/api/updates/${id}/ack`, { method: 'POST', body }),
+  createNote: (body) => request('/api/workspace/notes', { method: 'POST', body }),
+  updateNote: (id, body) => request(`/api/workspace/notes/${id}`, { method: 'PATCH', body }),
+  deleteNote: (id) => request(`/api/workspace/notes/${id}`, { method: 'DELETE' }),
+  createReminder: (body) => request('/api/workspace/reminders', { method: 'POST', body }),
+  updateReminder: (id, body) => request(`/api/workspace/reminders/${id}`, { method: 'PATCH', body }),
+  snoozeReminder: (id, body) => request(`/api/workspace/reminders/${id}/snooze`, { method: 'POST', body }),
+  deleteReminder: (id) => request(`/api/workspace/reminders/${id}`, { method: 'DELETE' }),
+  startFocus: (body) => request('/api/workspace/focus/start', { method: 'POST', body }),
+  stopFocus: (body) => request('/api/workspace/focus/stop', { method: 'POST', body }),
+  deleteFocus: (id) => request(`/api/workspace/focus/${id}`, { method: 'DELETE' }),
+  savePlan: (date, body) => request(`/api/workspace/plans/${date}`, { method: 'PUT', body })
 };

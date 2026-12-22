@@ -23,6 +23,7 @@ import {
 import {
   addActivity,
   connectDb,
+  emptyDayPlan,
   enrichTask,
   isOpenTask,
   isOverdue,
@@ -32,13 +33,16 @@ import {
   nextUpdateId,
   nowIso,
   publicUser,
+  runningFocusFor,
   runningTimerFor,
   saveDb,
   setPassword,
   todayStamp,
+  tomorrowStamp,
   updateNeedsAttention,
   userTimeMs,
-  verifyPassword
+  verifyPassword,
+  workspaceFor
 } from './store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -358,7 +362,8 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
       attentionUpdates: attention.slice(0, 8)
     },
     modules: moduleStats,
-    projects: db.projects || []
+    projects: db.projects || [],
+    workspace: workspaceFor(db, req.user.id, now)
   });
 });
 
@@ -1066,6 +1071,245 @@ app.post('/api/chat/read', requireAuth, async (req, res, next) => {
     req.user.chatReadAt = nowIso();
     await saveDb(req.db);
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function owned(list, id, userId) {
+  return (list || []).find((item) => item.id === id && item.userId === userId) || null;
+}
+
+function cleanTags(value) {
+  const raw = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(raw.map((tag) => String(tag || '').trim()).filter(Boolean))].slice(0, 8);
+}
+
+function cleanPlanItems(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => ({
+      id: String(item?.id || crypto.randomUUID()),
+      text: String(item?.text || '').trim(),
+      done: Boolean(item?.done)
+    }))
+    .filter((item) => item.text)
+    .slice(0, 40);
+}
+
+app.post('/api/workspace/notes', requireAuth, async (req, res, next) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const body = String(req.body?.body || '').trim();
+    if (!title && !body) return res.status(400).json({ error: 'Write a note title or body.' });
+    if (!Array.isArray(req.db.workspaceNotes)) req.db.workspaceNotes = [];
+    const stamp = nowIso();
+    const note = {
+      id: crypto.randomUUID(),
+      userId: req.user.id,
+      title: title || 'Untitled note',
+      body,
+      tags: cleanTags(req.body?.tags),
+      pinned: Boolean(req.body?.pinned),
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+    req.db.workspaceNotes.unshift(note);
+    await saveDb(req.db);
+    res.json({ note, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
+  try {
+    const note = owned(req.db.workspaceNotes, req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: 'Note not found.' });
+    if (req.body?.title !== undefined) note.title = String(req.body.title || '').trim() || 'Untitled note';
+    if (req.body?.body !== undefined) note.body = String(req.body.body || '');
+    if (req.body?.tags !== undefined) note.tags = cleanTags(req.body.tags);
+    if (req.body?.pinned !== undefined) note.pinned = Boolean(req.body.pinned);
+    note.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ note, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
+  try {
+    const note = owned(req.db.workspaceNotes, req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: 'Note not found.' });
+    req.db.workspaceNotes = req.db.workspaceNotes.filter((item) => item.id !== note.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/reminders', requireAuth, async (req, res, next) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const dueAt = String(req.body?.dueAt || '').trim();
+    if (!title) return res.status(400).json({ error: 'Reminder title is required.' });
+    if (!dueAt || Number.isNaN(new Date(dueAt).getTime())) {
+      return res.status(400).json({ error: 'Choose a valid reminder time.' });
+    }
+    if (!Array.isArray(req.db.workspaceReminders)) req.db.workspaceReminders = [];
+    const stamp = nowIso();
+    const reminder = {
+      id: crypto.randomUUID(),
+      userId: req.user.id,
+      title,
+      notes: String(req.body?.notes || '').trim(),
+      dueAt: new Date(dueAt).toISOString(),
+      done: false,
+      doneAt: '',
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+    req.db.workspaceReminders.push(reminder);
+    await saveDb(req.db);
+    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    if (req.body?.title !== undefined) {
+      const title = String(req.body.title || '').trim();
+      if (!title) return res.status(400).json({ error: 'Reminder title is required.' });
+      reminder.title = title;
+    }
+    if (req.body?.notes !== undefined) reminder.notes = String(req.body.notes || '').trim();
+    if (req.body?.dueAt !== undefined) {
+      const dueAt = String(req.body.dueAt || '').trim();
+      if (!dueAt || Number.isNaN(new Date(dueAt).getTime())) {
+        return res.status(400).json({ error: 'Choose a valid reminder time.' });
+      }
+      reminder.dueAt = new Date(dueAt).toISOString();
+    }
+    if (req.body?.done !== undefined) {
+      reminder.done = Boolean(req.body.done);
+      reminder.doneAt = reminder.done ? nowIso() : '';
+    }
+    reminder.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/reminders/:id/snooze', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    const minutes = Number(req.body?.minutes);
+    const until = String(req.body?.until || '').trim();
+    let nextDue;
+    if (until && !Number.isNaN(new Date(until).getTime())) nextDue = new Date(until);
+    else if (Number.isFinite(minutes) && minutes > 0) nextDue = new Date(Date.now() + minutes * 60000);
+    else nextDue = new Date(Date.now() + 60 * 60000);
+    reminder.dueAt = nextDue.toISOString();
+    reminder.done = false;
+    reminder.doneAt = '';
+    reminder.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    req.db.workspaceReminders = req.db.workspaceReminders.filter((item) => item.id !== reminder.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/focus/start', requireAuth, async (req, res, next) => {
+  try {
+    if (runningFocusFor(req.db, req.user.id)) {
+      return res.status(400).json({ error: 'A focus session is already running.' });
+    }
+    if (!Array.isArray(req.db.focusSessions)) req.db.focusSessions = [];
+    const session = {
+      id: crypto.randomUUID(),
+      userId: req.user.id,
+      intention: String(req.body?.intention || '').trim() || 'Focus block',
+      startedAt: nowIso(),
+      endedAt: '',
+      note: ''
+    };
+    req.db.focusSessions.unshift(session);
+    await saveDb(req.db);
+    res.json({ session, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/focus/stop', requireAuth, async (req, res, next) => {
+  try {
+    const session = runningFocusFor(req.db, req.user.id);
+    if (!session) return res.status(400).json({ error: 'No focus session is running.' });
+    session.endedAt = nowIso();
+    session.note = String(req.body?.note || '').trim();
+    await saveDb(req.db);
+    res.json({ session, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/focus/:id', requireAuth, async (req, res, next) => {
+  try {
+    const session = owned(req.db.focusSessions, req.params.id, req.user.id);
+    if (!session) return res.status(404).json({ error: 'Focus session not found.' });
+    req.db.focusSessions = req.db.focusSessions.filter((item) => item.id !== session.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/workspace/plans/:date', requireAuth, async (req, res, next) => {
+  try {
+    const date = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Use a valid plan date.' });
+    }
+    const today = todayStamp();
+    const tomorrow = tomorrowStamp(today);
+    if (date !== today && date !== tomorrow) {
+      return res.status(400).json({ error: 'Plans can be saved for today or tomorrow.' });
+    }
+    if (!Array.isArray(req.db.dayPlans)) req.db.dayPlans = [];
+    let plan = req.db.dayPlans.find((item) => item.userId === req.user.id && item.date === date);
+    if (!plan) {
+      plan = emptyDayPlan(req.user.id, date);
+      req.db.dayPlans.push(plan);
+    }
+    if (req.body?.notes !== undefined) plan.notes = String(req.body.notes || '');
+    if (req.body?.items !== undefined) plan.items = cleanPlanItems(req.body.items);
+    plan.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ plan, workspace: workspaceFor(req.db, req.user.id) });
   } catch (err) {
     next(err);
   }

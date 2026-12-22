@@ -648,9 +648,74 @@ tr.clickable:hover { background: #1d242c; }
   font-size: 11px;
 }
 
+.workspace { display: grid; gap: 10px; }
+.workspace-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.workspace-hero h3 { margin: 4px 0 6px; font-size: 32px; }
+.workspace-hero p { margin: 0; max-width: 520px; }
+.workspace-hero-stats { display: flex; gap: 18px; flex-wrap: wrap; }
+.workspace-hero-stats b {
+  display: block;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 32px;
+  line-height: 1;
+}
+.workspace-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.notes-layout { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 10px; }
+.notes-list .search.wide, .search.wide { max-width: none; margin-bottom: 10px; }
+.note-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: #12171c;
+  padding: 10px;
+  color: inherit;
+}
+.note-item.active, .note-item:hover { border-color: var(--amber); }
+.note-item small { color: var(--muted); font-family: "IBM Plex Mono", monospace; font-size: 11px; }
+.note-preview, .reminder-row {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.note-preview p, .reminder-row p { margin: 6px 0 0; color: var(--steel); }
+.note-body { min-height: 220px; }
+.timer-readout.compact { font-size: 34px; }
+.check-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+.check-row span { flex: 1; }
+.done-text { text-decoration: line-through; color: var(--muted); }
+.plan-add { margin: 8px 0 12px; }
+.plan-add input {
+  flex: 1;
+  border: 1px solid var(--line);
+  background: #0e1216;
+  padding: 10px 11px;
+}
+.reminder-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+.reminder-row.due { background: rgba(226, 59, 59, 0.06); }
+.row.space { justify-content: space-between; }
+.stack.tight { gap: 6px; }
+.warn-text { color: var(--red); }
+
 @media (max-width: 1100px) {
   html, body, #root { height: auto; }
-  .two, .task-layout, .module-grid, .login-wrap, .app { grid-template-columns: 1fr; }
+  .two, .task-layout, .module-grid, .login-wrap, .app, .notes-layout { grid-template-columns: 1fr; }
   .app { height: auto; overflow: visible; }
   .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; position: static; height: auto; overflow: visible; }
   .nav { display: flex; flex-wrap: wrap; }
@@ -670,7 +735,8 @@ tr.clickable:hover { background: #1d242c; }
 @media (max-width: 720px) {
   .login-hero { padding: 28px; }
   .login-hero h1 { font-size: 48px; }
-  .stats, .split, .user-pick, .module-row, .module-add { grid-template-columns: 1fr; }
+  .stats, .split, .user-pick, .module-row, .module-add, .reminder-row { grid-template-columns: 1fr; }
+  .reminder-row { display: grid; }
   .main { padding: 14px; }
   .topbar { align-items: flex-start; flex-direction: column; }
   .gantt-head, .gantt-row { grid-template-columns: 148px 1fr; }
