@@ -383,13 +383,64 @@ h1, h2, h3 { font-family: "Barlow Condensed", sans-serif; letter-spacing: 0.04em
 }
 .quick-reminder.due { border-color: #7a2424; }
 .topbar {
-  display: flex; justify-content: space-between; gap: 16px; align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
   margin-bottom: 16px;
-  padding-bottom: 14px;
+  padding: 28px 0 14px;
   border-bottom: 1px solid var(--line);
 }
+.topbar-title { min-width: 0; }
 .topbar h2 { margin: 2px 0 0; font-size: 38px; line-height: 0.95; overflow-wrap: anywhere; }
-.top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.top-actions .btn { white-space: nowrap; }
+.focus-dock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 268px;
+  min-width: 268px;
+  max-width: 268px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.focus-dock.running {
+  border-color: var(--amber-dim);
+  background: #1a1208;
+  box-shadow: inset 0 0 0 1px rgba(240,162,2,0.12);
+}
+.focus-dock-time {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 0;
+  color: inherit;
+}
+.focus-dock-time strong {
+  display: block;
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--text);
+  white-space: nowrap;
+}
+.focus-dock.running .focus-dock-time strong { color: var(--amber); }
+.focus-dock-time small {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.focus-dock .btn { flex: 0 0 auto; white-space: nowrap; }
 .shift-clock {
   display: flex;
   align-items: center;
@@ -896,6 +947,7 @@ tr.clickable:hover { background: #1d242c; }
 .chat-msg,
 .shift-clock,
 .timer-pill,
+.focus-dock,
 .stat,
 .card,
 .badge,
@@ -966,7 +1018,9 @@ tr.clickable:hover { background: #1d242c; }
   .reminder-row { display: grid; }
   .main { padding: 14px; }
   .quick-desk-roll { width: calc(100% - 8px); }
-  .topbar { align-items: flex-start; flex-direction: column; }
+  .topbar { grid-template-columns: 1fr; align-items: stretch; padding-top: 32px; }
+  .top-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .focus-dock { max-width: none; min-width: 0; width: 100%; }
   .gantt-head, .gantt-row { grid-template-columns: 148px 1fr; }
   .gantt-empty { padding-left: 12px; }
   .gantt-toolbar .filters { width: 100%; }

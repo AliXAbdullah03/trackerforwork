@@ -4,6 +4,7 @@ import GanttBoard from './GanttBoard.jsx';
 import Workspace from './Workspace.jsx';
 import QuickDesk from './QuickDesk.jsx';
 import AnalogClock from './AnalogClock.jsx';
+import FocusDock from './FocusDock.jsx';
 import {
   classNames,
   formatClock,
@@ -264,7 +265,7 @@ export default function App() {
           }}
         />
         <div className="topbar">
-          <div>
+          <div className="topbar-title">
             <div className="tiny">{selectedTask ? selectedTask.taskId : selectedProjectId ? 'PROJECT' : selectedModule ? ((data.modules || []).find((mod) => mod.id === selectedModule)?.group || 'MODULE') : 'LIVE OPERATIONS'}</div>
             <h2>
               {selectedTask
@@ -276,6 +277,15 @@ export default function App() {
                     : PAGES.find((p) => p[0] === page)?.[1].replace(/^\d+\s+/, '')}
             </h2>
           </div>
+          <FocusDock
+            focus={myFocus}
+            now={now}
+            run={run}
+            onOpen={() => {
+              goToPage('workspace');
+              setWorkspaceTab('focus');
+            }}
+          />
           <div className="top-actions">
             <AnalogClock now={now} />
             {myTimer && (
@@ -284,15 +294,6 @@ export default function App() {
                 <strong>{formatClock(now - new Date(myTimer.startedAt).getTime())}</strong>
                 <button className="btn btn-copper" onClick={() => setFinish({ taskId: myTimer.taskId, complete: false })}>
                   Finish
-                </button>
-              </div>
-            )}
-            {myFocus && (
-              <div className="timer-pill">
-                <span>FOCUS</span>
-                <strong>{formatClock(now - new Date(myFocus.startedAt).getTime())}</strong>
-                <button className="btn btn-ghost" onClick={() => goToPage('workspace')}>
-                  Open
                 </button>
               </div>
             )}
