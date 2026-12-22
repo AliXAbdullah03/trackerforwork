@@ -370,6 +370,44 @@ h1, h2, h3 { font-family: "Barlow Condensed", sans-serif; letter-spacing: 0.04em
   gap: 10px;
 }
 .quick-desk-list, .quick-desk-use { display: grid; gap: 6px; align-content: start; }
+.note-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.note-select-bar span {
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+}
+.note-item.picked { border-color: var(--amber); background: #1a160c; }
+.note-menu {
+  position: fixed;
+  z-index: 28;
+  min-width: 180px;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.note-menu button {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.note-menu button:hover:not(:disabled) { background: #1d242c; }
+.note-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
+.note-menu p {
+  margin: 4px 6px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .quick-desk-use p { margin: 0 0 8px; color: var(--steel); }
 .quick-desk-use textarea { min-height: 72px; }
 .quick-reminder {

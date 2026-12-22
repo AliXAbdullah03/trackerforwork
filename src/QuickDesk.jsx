@@ -111,7 +111,7 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openS
                 </button>
               ))}
             </div>
-            {section === 'notes' && <QuickNotes notes={workspace.notes || []} run={run} />}
+            {section === 'notes' && <QuickNotes notes={workspace.notes || []} user={user} run={run} />}
             {section === 'reminders' && <QuickReminders reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
             {section === 'focus' && <QuickFocus workspace={workspace} now={now} run={run} />}
             {section === 'tomorrow' && <QuickTomorrow plan={workspace.tomorrowPlan} run={run} />}
@@ -122,28 +122,109 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace, openS
   );
 }
 
-function QuickNotes({ notes, run }) {
+function canDeleteNote(note, userId) {
+  if (!note) return false;
+  if (note.userId && note.userId !== userId) return false;
+  if (note.createdBy && note.createdBy !== userId) return false;
+  return true;
+}
+
+function QuickNotes({ notes, user, run }) {
   const [selectedId, setSelectedId] = useState(notes[0]?.id || null);
   const selected = notes.find((note) => note.id === selectedId) || null;
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [menu, setMenu] = useState(null);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const deletableIds = notes.filter((note) => canDeleteNote(note, user.id)).map((note) => note.id);
+  const pickedDeletable = picked.filter((id) => deletableIds.includes(id));
+
+  useEffect(() => {
+    if (!menu) return undefined;
+    function close() {
+      setMenu(null);
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') close();
+    }
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+
+  function openMenu(event, note) {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedId(note.id);
+    setMenu({
+      noteId: note.id,
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 180)
+    });
+  }
+
+  function togglePick(id) {
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  async function deleteIds(ids) {
+    const allowed = ids.filter((id) => deletableIds.includes(id));
+    if (!allowed.length) {
+      window.alert('You cannot delete a note another user tagged you in.');
+      return;
+    }
+    const label = allowed.length === 1 ? 'Delete this note?' : `Delete ${allowed.length} notes?`;
+    if (!window.confirm(label)) return;
+    await run(async () => {
+      if (allowed.length === 1) await api.deleteNote(allowed[0]);
+      else await api.deleteNotes(allowed);
+      setPicked([]);
+      setSelecting(false);
+      setSelectedId((current) => (allowed.includes(current) ? null : current));
+    });
+  }
+
+  const menuNote = menu ? notes.find((note) => note.id === menu.noteId) : null;
 
   return (
     <div className="quick-desk-grid">
       <div className="quick-desk-list">
+        {selecting && (
+          <div className="note-select-bar">
+            <span>{pickedDeletable.length} selected</span>
+            <button className="btn btn-ghost" onClick={() => setPicked(deletableIds)}>Select all</button>
+            <button className="btn btn-danger" disabled={!pickedDeletable.length} onClick={() => deleteIds(pickedDeletable)}>
+              Delete selected
+            </button>
+            <button className="btn btn-ghost" onClick={() => { setSelecting(false); setPicked([]); }}>Cancel</button>
+          </div>
+        )}
         {notes.map((note) => (
           <button
             key={note.id}
-            className={classNames('note-item', selectedId === note.id && 'active')}
-            onClick={() => setSelectedId(note.id)}
+            className={classNames('note-item', selectedId === note.id && 'active', picked.includes(note.id) && 'picked')}
+            onClick={() => {
+              setSelectedId(note.id);
+              if (selecting && canDeleteNote(note, user.id)) togglePick(note.id);
+            }}
+            onContextMenu={(event) => openMenu(event, note)}
           >
-            <b>{note.pinned ? 'PIN · ' : ''}{note.title}</b>
-            <small>{(note.tags || []).join(' · ') || 'Note'}</small>
+            <b>{selecting ? `${picked.includes(note.id) ? '☑' : '☐'} ` : ''}{note.pinned ? 'PIN · ' : ''}{note.title}</b>
+            <small>{canDeleteNote(note, user.id) ? ((note.tags || []).join(' · ') || 'Note') : 'Tagged by another user'}</small>
           </button>
         ))}
         {!notes.length && <div className="empty">No notes yet.</div>}
       </div>
-      <div className="quick-desk-use">
+      <div
+        className="quick-desk-use"
+        onContextMenu={(event) => {
+          if (selected) openMenu(event, selected);
+        }}
+      >
         {selected ? (
           <>
             <b>{selected.title}</b>
@@ -153,6 +234,7 @@ function QuickNotes({ notes, run }) {
                 {selected.pinned ? 'Unpin' : 'Pin'}
               </button>
             </div>
+            {!canDeleteNote(selected, user.id) && <p className="muted">You cannot delete a note another user tagged you in.</p>}
           </>
         ) : (
           <p className="muted">Select a note to read it here.</p>
@@ -176,6 +258,58 @@ function QuickNotes({ notes, run }) {
           Save note
         </button>
       </div>
+      {menu && menuNote && (
+        <div
+          className="note-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onClick={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <button
+            type="button"
+            disabled={!canDeleteNote(menuNote, user.id)}
+            onClick={() => {
+              setMenu(null);
+              deleteIds([menuNote.id]);
+            }}
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenu(null);
+              setSelecting(true);
+              if (canDeleteNote(menuNote, user.id)) setPicked([menuNote.id]);
+            }}
+          >
+            Select multiple
+          </button>
+          <button
+            type="button"
+            disabled={!pickedDeletable.length}
+            onClick={() => {
+              setMenu(null);
+              deleteIds(pickedDeletable);
+            }}
+          >
+            Delete selected
+          </button>
+          <button
+            type="button"
+            disabled={!deletableIds.length}
+            onClick={() => {
+              setMenu(null);
+              setSelecting(true);
+              setPicked(deletableIds);
+              deleteIds(deletableIds);
+            }}
+          >
+            Delete all
+          </button>
+          {!canDeleteNote(menuNote, user.id) && <p>Tagged by another user. This note stays.</p>}
+        </div>
+      )}
     </div>
   );
 }

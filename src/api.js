@@ -49,6 +49,7 @@ export const api = {
   createNote: (body) => request('/api/workspace/notes', { method: 'POST', body }),
   updateNote: (id, body) => request(`/api/workspace/notes/${id}`, { method: 'PATCH', body }),
   deleteNote: (id) => request(`/api/workspace/notes/${id}`, { method: 'DELETE' }),
+  deleteNotes: (ids) => request('/api/workspace/notes/bulk-delete', { method: 'POST', body: { ids } }),
   createReminder: (body) => request('/api/workspace/reminders', { method: 'POST', body }),
   updateReminder: (id, body) => request(`/api/workspace/reminders/${id}`, { method: 'PATCH', body }),
   snoozeReminder: (id, body) => request(`/api/workspace/reminders/${id}/snooze`, { method: 'POST', body }),

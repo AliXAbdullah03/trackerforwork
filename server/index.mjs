@@ -1082,6 +1082,12 @@ function owned(list, id, userId) {
   return (list || []).find((item) => item.id === id && item.userId === userId) || null;
 }
 
+function canDeleteNote(note, userId) {
+  if (!note || note.userId !== userId) return false;
+  if (note.createdBy && note.createdBy !== userId) return false;
+  return true;
+}
+
 function reminderAccess(list, id, userId) {
   return (list || []).find((item) => item.id === id && (item.userId === userId || item.createdBy === userId)) || null;
 }
@@ -1134,6 +1140,7 @@ app.post('/api/workspace/notes', requireAuth, async (req, res, next) => {
     const note = {
       id: crypto.randomUUID(),
       userId: req.user.id,
+      createdBy: req.user.id,
       title: title || 'Untitled note',
       body,
       tags: cleanTags(req.body?.tags),
@@ -1165,10 +1172,47 @@ app.patch('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
   }
 });
 
+app.post('/api/workspace/notes/bulk-delete', requireAuth, async (req, res, next) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one note.' });
+    const notes = req.db.workspaceNotes || [];
+    const blocked = [];
+    const remove = new Set();
+    for (const id of ids) {
+      const note = notes.find((item) => item.id === id && item.userId === req.user.id);
+      if (!note) continue;
+      if (!canDeleteNote(note, req.user.id)) {
+        blocked.push(id);
+        continue;
+      }
+      remove.add(id);
+    }
+    if (!remove.size) {
+      return res.status(blocked.length ? 403 : 404).json({
+        error: blocked.length ? 'You cannot delete a note another user tagged you in.' : 'Note not found.'
+      });
+    }
+    req.db.workspaceNotes = notes.filter((item) => !remove.has(item.id));
+    await saveDb(req.db);
+    res.json({
+      ok: true,
+      deleted: remove.size,
+      blocked: blocked.length,
+      workspace: workspaceFor(req.db, req.user.id)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.delete('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
   try {
     const note = owned(req.db.workspaceNotes, req.params.id, req.user.id);
     if (!note) return res.status(404).json({ error: 'Note not found.' });
+    if (!canDeleteNote(note, req.user.id)) {
+      return res.status(403).json({ error: 'You cannot delete a note another user tagged you in.' });
+    }
     req.db.workspaceNotes = req.db.workspaceNotes.filter((item) => item.id !== note.id);
     await saveDb(req.db);
     res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
