@@ -20,9 +20,20 @@ import {
   UPDATE_TYPES,
   USERS
 } from './constants.mjs';
+import { currentHourKey, getDailyCards, getDailyStudy, hadithCardReady, sameHadithText, withDailyHadith, withHadithStudy } from './dailyCards.mjs';
+import {
+  hourWindow,
+  listSavedHours,
+  readSavedHour,
+  saveHourCards,
+  saveHourStudy,
+  updateHourCards,
+  updateHourStudy
+} from './dailyHours.mjs';
 import {
   addActivity,
   connectDb,
+  emptyDayPlan,
   enrichTask,
   isOpenTask,
   isOverdue,
@@ -32,13 +43,16 @@ import {
   nextUpdateId,
   nowIso,
   publicUser,
+  runningFocusFor,
   runningTimerFor,
   saveDb,
   setPassword,
   todayStamp,
+  tomorrowStamp,
   updateNeedsAttention,
   userTimeMs,
-  verifyPassword
+  verifyPassword,
+  workspaceFor
 } from './store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +65,7 @@ app.use(cookieParser());
 
 let requestChain = Promise.resolve();
 app.use((req, res, next) => {
+  if (req.path.startsWith('/api/daily-cards') || req.path.startsWith('/api/daily-hours')) return next();
   const run = requestChain.then(
     () =>
       new Promise((resolve) => {
@@ -358,7 +373,8 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
       attentionUpdates: attention.slice(0, 8)
     },
     modules: moduleStats,
-    projects: db.projects || []
+    projects: db.projects || [],
+    workspace: workspaceFor(db, req.user.id, now)
   });
 });
 
@@ -1071,6 +1087,491 @@ app.post('/api/chat/read', requireAuth, async (req, res, next) => {
   }
 });
 
+function owned(list, id, userId) {
+  return (list || []).find((item) => item.id === id && item.userId === userId) || null;
+}
+
+function canDeleteNote(note, userId) {
+  if (!note || note.userId !== userId) return false;
+  if (note.createdBy && note.createdBy !== userId) return false;
+  return true;
+}
+
+function taggedByOther(item, userId) {
+  return Boolean(item?.createdBy && item.createdBy !== userId && (!item.userId || item.userId === userId));
+}
+
+function canDeleteReminder(reminder, userId) {
+  if (!reminder) return false;
+  if (reminder.userId !== userId && reminder.createdBy !== userId) return false;
+  return !taggedByOther(reminder, userId);
+}
+
+function canDeleteFocus(session, userId) {
+  if (!session || session.userId !== userId) return false;
+  if (!session.endedAt) return false;
+  return !taggedByOther(session, userId);
+}
+
+function reminderAccess(list, id, userId) {
+  return (list || []).find((item) => item.id === id && (item.userId === userId || item.createdBy === userId)) || null;
+}
+
+function mentionNames(user) {
+  return [user.shortName, user.username, user.name].filter(Boolean);
+}
+
+function mentionedUserIds(text, users) {
+  const source = String(text || '');
+  return (users || [])
+    .filter((user) => mentionNames(user).some((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|\\s)@${escaped}(?=\\s|$|[.,!?])`, 'i').test(source);
+    }))
+    .map((user) => user.id);
+}
+
+function reminderAssignees(db, actorId, body) {
+  const requested = Array.isArray(body?.assigneeIds) ? body.assigneeIds.map(String) : [];
+  const mentioned = mentionedUserIds(`${body?.title || ''} ${body?.notes || ''}`, db.users);
+  const ids = [...new Set([...requested, ...mentioned])].filter((id) => db.users.some((user) => user.id === id));
+  return ids.length ? ids : [actorId];
+}
+
+function cleanTags(value) {
+  const raw = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(raw.map((tag) => String(tag || '').trim()).filter(Boolean))].slice(0, 8);
+}
+
+function cleanPlanItems(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => ({
+      id: String(item?.id || crypto.randomUUID()),
+      text: String(item?.text || '').trim(),
+      done: Boolean(item?.done),
+      createdBy: item?.createdBy ? String(item.createdBy) : ''
+    }))
+    .filter((item) => item.text)
+    .slice(0, 40);
+}
+
+function mergePlanItems(existing, incoming, userId) {
+  const previous = Array.isArray(existing) ? existing : [];
+  const previousById = new Map(previous.map((item) => [item.id, item]));
+  const locked = previous.filter((item) => taggedByOther(item, userId));
+  const lockedIds = new Set(locked.map((item) => item.id));
+  const next = cleanPlanItems(incoming)
+    .filter((item) => !lockedIds.has(item.id))
+    .map((item) => {
+      const prior = previousById.get(item.id);
+      return {
+        id: item.id,
+        text: item.text,
+        done: item.done,
+        createdBy: prior?.createdBy || userId
+      };
+    });
+  return [...locked.map((item) => ({
+    id: item.id,
+    text: item.text,
+    done: Boolean(item.done),
+    createdBy: item.createdBy
+  })), ...next].slice(0, 40);
+}
+
+app.post('/api/workspace/notes', requireAuth, async (req, res, next) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const body = String(req.body?.body || '').trim();
+    if (!title && !body) return res.status(400).json({ error: 'Write a note title or body.' });
+    if (!Array.isArray(req.db.workspaceNotes)) req.db.workspaceNotes = [];
+    const stamp = nowIso();
+    const note = {
+      id: crypto.randomUUID(),
+      userId: req.user.id,
+      createdBy: req.user.id,
+      title: title || 'Untitled note',
+      body,
+      tags: cleanTags(req.body?.tags),
+      pinned: Boolean(req.body?.pinned),
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+    req.db.workspaceNotes.unshift(note);
+    await saveDb(req.db);
+    res.json({ note, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
+  try {
+    const note = owned(req.db.workspaceNotes, req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: 'Note not found.' });
+    if (req.body?.title !== undefined) note.title = String(req.body.title || '').trim() || 'Untitled note';
+    if (req.body?.body !== undefined) note.body = String(req.body.body || '');
+    if (req.body?.tags !== undefined) note.tags = cleanTags(req.body.tags);
+    if (req.body?.pinned !== undefined) note.pinned = Boolean(req.body.pinned);
+    note.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ note, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/notes/bulk-delete', requireAuth, async (req, res, next) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one note.' });
+    const notes = req.db.workspaceNotes || [];
+    const blocked = [];
+    const remove = new Set();
+    for (const id of ids) {
+      const note = notes.find((item) => item.id === id && item.userId === req.user.id);
+      if (!note) continue;
+      if (!canDeleteNote(note, req.user.id)) {
+        blocked.push(id);
+        continue;
+      }
+      remove.add(id);
+    }
+    if (!remove.size) {
+      return res.status(blocked.length ? 403 : 404).json({
+        error: blocked.length ? 'You cannot delete a note another user tagged you in.' : 'Note not found.'
+      });
+    }
+    req.db.workspaceNotes = notes.filter((item) => !remove.has(item.id));
+    await saveDb(req.db);
+    res.json({
+      ok: true,
+      deleted: remove.size,
+      blocked: blocked.length,
+      workspace: workspaceFor(req.db, req.user.id)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/notes/:id', requireAuth, async (req, res, next) => {
+  try {
+    const note = owned(req.db.workspaceNotes, req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: 'Note not found.' });
+    if (!canDeleteNote(note, req.user.id)) {
+      return res.status(403).json({ error: 'You cannot delete a note another user tagged you in.' });
+    }
+    req.db.workspaceNotes = req.db.workspaceNotes.filter((item) => item.id !== note.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/reminders', requireAuth, async (req, res, next) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const dueAt = String(req.body?.dueAt || '').trim();
+    if (!title) return res.status(400).json({ error: 'Reminder title is required.' });
+    if (!dueAt || Number.isNaN(new Date(dueAt).getTime())) {
+      return res.status(400).json({ error: 'Choose a valid reminder time.' });
+    }
+    if (!Array.isArray(req.db.workspaceReminders)) req.db.workspaceReminders = [];
+    const stamp = nowIso();
+    const notes = String(req.body?.notes || '').trim();
+    const assignees = reminderAssignees(req.db, req.user.id, { ...req.body, title, notes });
+    const reminders = assignees.map((userId) => ({
+      id: crypto.randomUUID(),
+      userId,
+      createdBy: req.user.id,
+      createdByName: req.user.shortName || req.user.name,
+      title,
+      notes,
+      dueAt: new Date(dueAt).toISOString(),
+      done: false,
+      doneAt: '',
+      createdAt: stamp,
+      updatedAt: stamp
+    }));
+    req.db.workspaceReminders.push(...reminders);
+    await saveDb(req.db);
+    res.json({ reminder: reminders[0], reminders, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    if (req.body?.title !== undefined) {
+      const title = String(req.body.title || '').trim();
+      if (!title) return res.status(400).json({ error: 'Reminder title is required.' });
+      reminder.title = title;
+    }
+    if (req.body?.notes !== undefined) reminder.notes = String(req.body.notes || '').trim();
+    if (req.body?.dueAt !== undefined) {
+      const dueAt = String(req.body.dueAt || '').trim();
+      if (!dueAt || Number.isNaN(new Date(dueAt).getTime())) {
+        return res.status(400).json({ error: 'Choose a valid reminder time.' });
+      }
+      reminder.dueAt = new Date(dueAt).toISOString();
+    }
+    if (req.body?.done !== undefined) {
+      reminder.done = Boolean(req.body.done);
+      reminder.doneAt = reminder.done ? nowIso() : '';
+    }
+    reminder.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/reminders/:id/snooze', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    const minutes = Number(req.body?.minutes);
+    const until = String(req.body?.until || '').trim();
+    let nextDue;
+    if (until && !Number.isNaN(new Date(until).getTime())) nextDue = new Date(until);
+    else if (Number.isFinite(minutes) && minutes > 0) nextDue = new Date(Date.now() + minutes * 60000);
+    else nextDue = new Date(Date.now() + 60 * 60000);
+    reminder.dueAt = nextDue.toISOString();
+    reminder.done = false;
+    reminder.doneAt = '';
+    reminder.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/reminders/bulk-delete', requireAuth, async (req, res, next) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one reminder.' });
+    const reminders = req.db.workspaceReminders || [];
+    const blocked = [];
+    const remove = new Set();
+    for (const id of ids) {
+      const reminder = reminderAccess(reminders, id, req.user.id);
+      if (!reminder) continue;
+      if (!canDeleteReminder(reminder, req.user.id)) {
+        blocked.push(id);
+        continue;
+      }
+      remove.add(id);
+    }
+    if (!remove.size) {
+      return res.status(blocked.length ? 403 : 404).json({
+        error: blocked.length ? 'You cannot delete a reminder another user tagged you in.' : 'Reminder not found.'
+      });
+    }
+    req.db.workspaceReminders = reminders.filter((item) => !remove.has(item.id));
+    await saveDb(req.db);
+    res.json({
+      ok: true,
+      deleted: remove.size,
+      blocked: blocked.length,
+      workspace: workspaceFor(req.db, req.user.id)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
+  try {
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
+    if (!canDeleteReminder(reminder, req.user.id)) {
+      return res.status(403).json({ error: 'You cannot delete a reminder another user tagged you in.' });
+    }
+    req.db.workspaceReminders = req.db.workspaceReminders.filter((item) => item.id !== reminder.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/focus/start', requireAuth, async (req, res, next) => {
+  try {
+    if (runningFocusFor(req.db, req.user.id)) {
+      return res.status(400).json({ error: 'A focus session is already running.' });
+    }
+    if (!Array.isArray(req.db.focusSessions)) req.db.focusSessions = [];
+    const session = {
+      id: crypto.randomUUID(),
+      userId: req.user.id,
+      intention: String(req.body?.intention || '').trim() || 'Focus block',
+      startedAt: nowIso(),
+      endedAt: '',
+      note: ''
+    };
+    req.db.focusSessions.unshift(session);
+    await saveDb(req.db);
+    res.json({ session, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/focus/stop', requireAuth, async (req, res, next) => {
+  try {
+    const session = runningFocusFor(req.db, req.user.id);
+    if (!session) return res.status(400).json({ error: 'No focus session is running.' });
+    session.endedAt = nowIso();
+    session.note = String(req.body?.note || '').trim();
+    await saveDb(req.db);
+    res.json({ session, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/focus/bulk-delete', requireAuth, async (req, res, next) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one focus session.' });
+    const sessions = req.db.focusSessions || [];
+    const blocked = [];
+    const remove = new Set();
+    for (const id of ids) {
+      const session = owned(sessions, id, req.user.id);
+      if (!session) continue;
+      if (!canDeleteFocus(session, req.user.id)) {
+        blocked.push(id);
+        continue;
+      }
+      remove.add(id);
+    }
+    if (!remove.size) {
+      if (blocked.length) {
+        const runningOnly = blocked.every((id) => {
+          const session = owned(sessions, id, req.user.id);
+          return session && !session.endedAt && !taggedByOther(session, req.user.id);
+        });
+        return res.status(runningOnly ? 400 : 403).json({
+          error: runningOnly
+            ? 'Stop the focus session before deleting it.'
+            : 'You cannot delete a focus session another user tagged you in.'
+        });
+      }
+      return res.status(404).json({ error: 'Focus session not found.' });
+    }
+    req.db.focusSessions = sessions.filter((item) => !remove.has(item.id));
+    await saveDb(req.db);
+    res.json({
+      ok: true,
+      deleted: remove.size,
+      blocked: blocked.length,
+      workspace: workspaceFor(req.db, req.user.id)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/workspace/focus/:id', requireAuth, async (req, res, next) => {
+  try {
+    const session = owned(req.db.focusSessions, req.params.id, req.user.id);
+    if (!session) return res.status(404).json({ error: 'Focus session not found.' });
+    if (!session.endedAt) return res.status(400).json({ error: 'Stop the focus session before deleting it.' });
+    if (!canDeleteFocus(session, req.user.id)) {
+      return res.status(403).json({ error: 'You cannot delete a focus session another user tagged you in.' });
+    }
+    req.db.focusSessions = req.db.focusSessions.filter((item) => item.id !== session.id);
+    await saveDb(req.db);
+    res.json({ ok: true, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/workspace/plans/:date', requireAuth, async (req, res, next) => {
+  try {
+    const date = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Use a valid plan date.' });
+    }
+    const today = todayStamp();
+    const tomorrow = tomorrowStamp(today);
+    if (date !== today && date !== tomorrow) {
+      return res.status(400).json({ error: 'Plans can be saved for today or tomorrow.' });
+    }
+    if (!Array.isArray(req.db.dayPlans)) req.db.dayPlans = [];
+    let plan = req.db.dayPlans.find((item) => item.userId === req.user.id && item.date === date);
+    if (!plan) {
+      plan = emptyDayPlan(req.user.id, date);
+      req.db.dayPlans.push(plan);
+    }
+    if (req.body?.notes !== undefined) plan.notes = String(req.body.notes || '');
+    if (req.body?.items !== undefined) plan.items = mergePlanItems(plan.items, req.body.items, req.user.id);
+    plan.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({ plan, workspace: workspaceFor(req.db, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/workspace/plans/:date/items/delete', requireAuth, async (req, res, next) => {
+  try {
+    const date = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Use a valid plan date.' });
+    }
+    const today = todayStamp();
+    const tomorrow = tomorrowStamp(today);
+    if (date !== today && date !== tomorrow) {
+      return res.status(400).json({ error: 'Plans can be saved for today or tomorrow.' });
+    }
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one tomorrow item.' });
+    if (!Array.isArray(req.db.dayPlans)) req.db.dayPlans = [];
+    const plan = req.db.dayPlans.find((item) => item.userId === req.user.id && item.date === date);
+    if (!plan) return res.status(404).json({ error: 'Tomorrow item not found.' });
+    const items = Array.isArray(plan.items) ? plan.items : [];
+    const blocked = [];
+    const remove = new Set();
+    for (const id of ids) {
+      const item = items.find((entry) => entry.id === id);
+      if (!item) continue;
+      if (taggedByOther(item, req.user.id)) {
+        blocked.push(id);
+        continue;
+      }
+      remove.add(id);
+    }
+    if (!remove.size) {
+      return res.status(blocked.length ? 403 : 404).json({
+        error: blocked.length ? 'You cannot delete a tomorrow item another user tagged you in.' : 'Tomorrow item not found.'
+      });
+    }
+    plan.items = items.filter((item) => !remove.has(item.id));
+    plan.updatedAt = nowIso();
+    await saveDb(req.db);
+    res.json({
+      ok: true,
+      deleted: remove.size,
+      blocked: blocked.length,
+      plan,
+      workspace: workspaceFor(req.db, req.user.id)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/export.csv', requireAuth, (req, res) => {
   const db = req.db;
   const header = [
@@ -1127,6 +1628,107 @@ function formatDuration(ms) {
   if (m) return `${m}m`;
   return `${total}s`;
 }
+
+function hourError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function requestedHour(req) {
+  if (req.query.hour == null || req.query.hour === '') return currentHourKey();
+  const hour = Number(req.query.hour);
+  if (!Number.isInteger(hour)) throw hourError('That hour is not available.', 400);
+  return hour;
+}
+
+async function cardsForHour(hourKey) {
+  const current = currentHourKey();
+  if (!Number.isInteger(hourKey) || hourKey > current) throw hourError('That hour is not available.', 400);
+  const saved = await readSavedHour(hourKey).catch((err) => {
+    console.error('Saved daily hour could not be read:', err.message);
+    return null;
+  });
+  if (saved?.cards) {
+    const existing = saved.cards.cards?.find((card) => card.id === 'hadith');
+    if (hadithCardReady(existing)) return saved.cards;
+    try {
+      const upgraded = await withDailyHadith(saved.cards, hourKey);
+      await updateHourCards(hourKey, upgraded);
+      const next = upgraded.cards?.find((card) => card.id === 'hadith');
+      if (!sameHadithText(existing, next) && saved.study?.hadithStudy) {
+        await updateHourStudy(hourKey, { ...saved.study, hadithStudy: '' });
+      }
+      return upgraded;
+    } catch (err) {
+      console.error('Daily hadith could not be added:', err.message);
+      return saved.cards;
+    }
+  }
+  if (hourKey !== current) throw hourError('That hour was not saved.', 404);
+  const cards = await getDailyCards(hourKey);
+  try {
+    const stored = await saveHourCards(hourKey, cards);
+    return stored?.cards || cards;
+  } catch (err) {
+    console.error('Daily hour could not be saved:', err.message);
+    return cards;
+  }
+}
+
+async function studyForHour(hourKey) {
+  await cardsForHour(hourKey);
+  const saved = await readSavedHour(hourKey).catch(() => null);
+  if (saved?.study?.used && saved.study.hadithStudy) return saved.study;
+  if (saved?.study?.used) {
+    const upgraded = await withHadithStudy(saved.study, hourKey);
+    if (upgraded.hadithStudy) {
+      try {
+        await updateHourStudy(hourKey, upgraded);
+      } catch (err) {
+        console.error('Daily hadith explanation could not be saved:', err.message);
+      }
+    }
+    return upgraded;
+  }
+  const study = await getDailyStudy(hourKey);
+  try {
+    await saveHourStudy(hourKey, study);
+  } catch (err) {
+    console.error('Daily study hour could not be saved:', err.message);
+  }
+  return study;
+}
+
+app.get('/api/daily-hours', requireAuth, async (_req, res, next) => {
+  try {
+    await cardsForHour(currentHourKey());
+    res.json(hourWindow(await listSavedHours(), currentHourKey()));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('Daily hours unavailable:', err.message);
+    res.status(502).json({ error: 'The saved hours could not be loaded.' });
+  }
+});
+
+app.get('/api/daily-cards', requireAuth, async (req, res, next) => {
+  try {
+    res.json(await cardsForHour(requestedHour(req)));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('Daily cards unavailable:', err.message);
+    res.status(502).json({ error: 'The daily cards could not be loaded.' });
+  }
+});
+
+app.get('/api/daily-cards/study', requireAuth, async (req, res, next) => {
+  try {
+    res.json(await studyForHour(requestedHour(req)));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
 
 app.use((err, _req, res, _next) => {
   console.error(err);

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import GanttBoard from './GanttBoard.jsx';
+import Workspace from './Workspace.jsx';
+import QuickDesk from './QuickDesk.jsx';
+import AnalogClock from './AnalogClock.jsx';
+import FocusDock from './FocusDock.jsx';
+import NoteClip, { readPinnedNoteClip } from './NoteClip.jsx';
+import DailyCards from './DailyCards.jsx';
 import {
   classNames,
   formatClock,
@@ -15,6 +21,7 @@ import {
 } from './utils.js';
 
 const PAGES = [
+  ['workspace', '00  Workspace', '/workspace'],
   ['dashboard', '01  Command', '/command'],
   ['gantt', '02  Gantt board', '/gantt-board'],
   ['tasks', '03  My queue', '/my-queue'],
@@ -40,18 +47,6 @@ function pathForPage(pageId) {
   return PAGES.find((item) => item[0] === pageId)?.[2] || '/command';
 }
 
-function shiftStamp(now) {
-  return new Date(now).toLocaleString('en-GB', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
-}
-
 export default function App() {
   const [meta, setMeta] = useState(null);
   const [user, setUser] = useState(null);
@@ -70,6 +65,14 @@ export default function App() {
   const [profileMenu, setProfileMenu] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState('today');
+  const [deskRequest, setDeskRequest] = useState({ section: '', nonce: 0 });
+  const [noteClipOpen, setNoteClipOpen] = useState(false);
+  const [noteClipPinned, setNoteClipPinned] = useState(false);
+  const [dailyOpen, setDailyOpen] = useState(false);
+  const [dailyView, setDailyView] = useState({ hourKey: null, label: 'This hour' });
+  const noteClipPinnedRef = useRef(false);
+  noteClipPinnedRef.current = noteClipPinned;
 
   async function refresh() {
     const [next, nextMeta] = await Promise.all([api.bootstrap(), api.meta()]);
@@ -83,7 +86,10 @@ export default function App() {
     api.meta().then(setMeta).catch(() => {});
     api
       .me()
-      .then(() => refresh())
+      .then(async () => {
+        const next = await refresh();
+        if (next?.me?.id && readPinnedNoteClip(next.me.id)) setNoteClipOpen(true);
+      })
       .catch(() => setUser(null))
       .finally(() => setBooting(false));
   }, []);
@@ -104,12 +110,32 @@ export default function App() {
   }, [navClosed]);
 
   useEffect(() => {
+    if (!user) {
+      setDailyOpen(false);
+      return undefined;
+    }
+    let hour = Math.floor(Date.now() / 3_600_000);
+    setDailyView({ hourKey: hour, label: 'This hour' });
+    setDailyOpen(true);
+    const id = setInterval(() => {
+      const next = Math.floor(Date.now() / 3_600_000);
+      if (next !== hour) {
+        hour = next;
+        setDailyView({ hourKey: next, label: 'This hour' });
+        setDailyOpen(true);
+      }
+    }, 15000);
+    return () => clearInterval(id);
+  }, [user?.id]);
+
+  useEffect(() => {
     function syncFromHistory() {
       setPage(pageFromPath());
       setSelectedTaskId(null);
       setSelectedModule(null);
       setSelectedProjectId(null);
       setProfileMenu(false);
+      setNoteClipOpen((open) => open && noteClipPinnedRef.current);
     }
     window.addEventListener('popstate', syncFromHistory);
     return () => window.removeEventListener('popstate', syncFromHistory);
@@ -137,10 +163,13 @@ export default function App() {
     setSelectedModule(null);
     setSelectedProjectId(null);
     setProfileMenu(false);
+    if (pageId === 'workspace') setWorkspaceTab('today');
+    if (!noteClipPinned) setNoteClipOpen(false);
   }
 
   const selectedTask = data?.tasks.find((t) => t.id === selectedTaskId) || null;
   const myTimer = data?.timers?.[user?.id] || null;
+  const myFocus = data?.workspace?.runningFocus || null;
   const finishTask = finish ? data?.tasks.find((t) => t.id === finish.taskId) || null : null;
 
   async function run(fn) {
@@ -165,6 +194,7 @@ export default function App() {
     setProfileMenu(false);
     setProfileOpen(false);
     setChatOpen(false);
+    setNoteClipOpen(false);
   }
 
   async function toggleChat() {
@@ -196,7 +226,8 @@ export default function App() {
           setSelectedModule(null);
           setSelectedProjectId(null);
           setChatOpen(false);
-          await refresh();
+          const next = await refresh();
+          if (next?.me?.id && readPinnedNoteClip(next.me.id)) setNoteClipOpen(true);
         }}
       />
     );
@@ -258,8 +289,28 @@ export default function App() {
         </button>
       )}
       <main className="main">
+        <QuickDesk
+          user={user}
+          data={data}
+          now={now}
+          run={run}
+          openSection={deskRequest.section}
+          openNonce={deskRequest.nonce}
+          onOpenHour={(hour) => {
+            setDailyView({ hourKey: hour.hourKey, label: hour.label || 'Saved hour' });
+            setDailyOpen(true);
+          }}
+          onOpenWorkspace={(section) => {
+            if (section === 'notes') {
+              setNoteClipOpen(true);
+              return;
+            }
+            goToPage('workspace');
+            setWorkspaceTab('today');
+          }}
+        />
         <div className="topbar">
-          <div>
+          <div className="topbar-title">
             <div className="tiny">{selectedTask ? selectedTask.taskId : selectedProjectId ? 'PROJECT' : selectedModule ? ((data.modules || []).find((mod) => mod.id === selectedModule)?.group || 'MODULE') : 'LIVE OPERATIONS'}</div>
             <h2>
               {selectedTask
@@ -271,11 +322,14 @@ export default function App() {
                     : PAGES.find((p) => p[0] === page)?.[1].replace(/^\d+\s+/, '')}
             </h2>
           </div>
+          <FocusDock
+            focus={myFocus}
+            now={now}
+            run={run}
+            onOpen={() => setDeskRequest((current) => ({ section: 'focus', nonce: current.nonce + 1 }))}
+          />
           <div className="top-actions">
-            <div className="shift-clock">
-              <span className="tiny">SHIFT CLOCK</span>
-              <b>{shiftStamp(now)}</b>
-            </div>
+            <AnalogClock now={now} />
             {myTimer && (
               <div className="timer-pill">
                 <span>{myTimer.task?.taskId}</span>
@@ -285,6 +339,23 @@ export default function App() {
                 </button>
               </div>
             )}
+            <button
+              className={classNames('btn btn-ghost', dailyOpen && 'active')}
+              aria-pressed={dailyOpen}
+              onClick={() => {
+                setDailyView({ hourKey: Math.floor(Date.now() / 3_600_000), label: 'This hour' });
+                setDailyOpen(true);
+              }}
+            >
+              Daily
+            </button>
+            <button
+              className={classNames('btn btn-ghost', noteClipOpen && 'active')}
+              aria-pressed={noteClipOpen}
+              onClick={() => setNoteClipOpen(true)}
+            >
+              Notes
+            </button>
             <button
               className={classNames('btn btn-ghost', chatOpen && 'active')}
               aria-pressed={chatOpen}
@@ -316,6 +387,19 @@ export default function App() {
             now={now}
             onBack={() => setSelectedModule(null)}
             onOpen={setSelectedTaskId}
+          />
+        ) : page === 'workspace' ? (
+          <Workspace
+            user={user}
+            data={data}
+            now={now}
+            run={run}
+            startTab={workspaceTab}
+            onOpenNotes={() => setNoteClipOpen(true)}
+            onOpenDesk={(section) => setDeskRequest((current) => ({ section, nonce: current.nonce + 1 }))}
+            onTabChange={() => {
+              if (!noteClipPinned) setNoteClipOpen(false);
+            }}
           />
         ) : page === 'dashboard' ? (
           <Dashboard data={data} now={now} onOpen={setSelectedTaskId} onPage={goToPage} />
@@ -356,6 +440,20 @@ export default function App() {
           <Settings user={user} meta={meta} onLogout={signOut} run={run} />
         )}
       </main>
+      <DailyCards
+        open={dailyOpen}
+        hourKey={dailyView.hourKey}
+        hourLabel={dailyView.label}
+        onClose={() => setDailyOpen(false)}
+      />
+      <NoteClip
+        user={user}
+        notes={data.workspace?.notes || []}
+        open={noteClipOpen}
+        onOpenChange={setNoteClipOpen}
+        onPinnedChange={setNoteClipPinned}
+        onChanged={() => refresh().catch(() => {})}
+      />
       {chatOpen && (
         <ChatPanel
           user={user}

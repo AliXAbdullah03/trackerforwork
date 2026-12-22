@@ -92,6 +92,11 @@ export async function connectDb() {
   await dbHandle.collection('tasks').createIndex({ taskId: 1 }, { unique: true });
   await dbHandle.collection('updates').createIndex({ updateId: 1 }, { unique: true });
   await dbHandle.collection('projects').createIndex({ name: 1 }, { unique: true });
+  await dbHandle.collection('workspaceNotes').createIndex({ userId: 1, updatedAt: -1 });
+  await dbHandle.collection('workspaceReminders').createIndex({ userId: 1, dueAt: 1 });
+  await dbHandle.collection('focusSessions').createIndex({ userId: 1, startedAt: -1 });
+  await dbHandle.collection('dayPlans').createIndex({ userId: 1, date: 1 }, { unique: true });
+  await dbHandle.collection('dailyHours').createIndex({ hourKey: 1 }, { unique: true });
   const projectCount = await dbHandle.collection('projects').countDocuments();
   if (!projectCount) {
     await replaceAll(dbHandle.collection('projects'), seedProjects());
@@ -110,7 +115,7 @@ export async function connectDb() {
 
 async function readDb() {
   const db = await connectDb();
-  const [users, authSessions, tasks, sessionsLog, updates, activity, messages, projects, countersDoc] = await Promise.all([
+  const [users, authSessions, tasks, sessionsLog, updates, activity, messages, projects, workspaceNotes, workspaceReminders, focusSessions, dayPlans, countersDoc] = await Promise.all([
     db.collection('users').find().toArray(),
     db.collection('authSessions').find().toArray(),
     db.collection('tasks').find().toArray(),
@@ -119,6 +124,10 @@ async function readDb() {
     db.collection('activity').find().sort({ at: -1 }).toArray(),
     db.collection('messages').find().sort({ at: 1 }).toArray(),
     db.collection('projects').find().toArray(),
+    db.collection('workspaceNotes').find().toArray(),
+    db.collection('workspaceReminders').find().toArray(),
+    db.collection('focusSessions').find().toArray(),
+    db.collection('dayPlans').find().toArray(),
     db.collection('meta').findOne({ _id: 'counters' })
   ]);
 
@@ -136,6 +145,10 @@ async function readDb() {
     activity: activity.map(stripMongo),
     messages: messages.map(stripMongo),
     projects: (projects.length ? projects : seedProjects()).map(stripMongo),
+    workspaceNotes: workspaceNotes.map(stripMongo),
+    workspaceReminders: workspaceReminders.map(stripMongo),
+    focusSessions: focusSessions.map(stripMongo),
+    dayPlans: dayPlans.map(stripMongo),
     counters: {
       A: countersDoc?.A || 0,
       I: countersDoc?.I || 0,
@@ -160,6 +173,10 @@ async function writeDb(state) {
     replaceAll(db.collection('activity'), (state.activity || []).slice(0, 400)),
     replaceAll(db.collection('messages'), (state.messages || []).slice(-400)),
     replaceAll(db.collection('projects'), state.projects || []),
+    replaceAll(db.collection('workspaceNotes'), state.workspaceNotes || []),
+    replaceAll(db.collection('workspaceReminders'), state.workspaceReminders || []),
+    replaceAll(db.collection('focusSessions'), state.focusSessions || []),
+    replaceAll(db.collection('dayPlans'), state.dayPlans || [], 'id'),
     db.collection('meta').updateOne(
       { _id: 'counters' },
       { $set: { A: state.counters?.A || 0, I: state.counters?.I || 0, SYS: state.counters?.SYS || 0 } },
@@ -233,6 +250,80 @@ export function nextUpdateId(db) {
 
 export function runningTimerFor(db, userId) {
   return db.sessionsLog.find((s) => s.userId === userId && !s.endedAt) || null;
+}
+
+export function runningFocusFor(db, userId) {
+  return (db.focusSessions || []).find((s) => s.userId === userId && !s.endedAt) || null;
+}
+
+export function tomorrowStamp(from = todayStamp()) {
+  const d = new Date(`${from}T00:00:00`);
+  d.setDate(d.getDate() + 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function focusMsFor(db, userId, fromMs, toMs = Date.now()) {
+  return (db.focusSessions || [])
+    .filter((s) => s.userId === userId)
+    .reduce((sum, s) => {
+      const start = new Date(s.startedAt).getTime();
+      const end = s.endedAt ? new Date(s.endedAt).getTime() : Date.now();
+      const overlapStart = Math.max(start, fromMs);
+      const overlapEnd = Math.min(end, toMs);
+      return sum + Math.max(0, overlapEnd - overlapStart);
+    }, 0);
+}
+
+export function emptyDayPlan(userId, date) {
+  return {
+    id: `${userId}:${date}`,
+    userId,
+    date,
+    notes: '',
+    items: [],
+    updatedAt: nowIso()
+  };
+}
+
+export function workspaceFor(db, userId, now = Date.now()) {
+  const today = todayStamp();
+  const tomorrow = tomorrowStamp(today);
+  const notes = (db.workspaceNotes || [])
+    .filter((note) => note.userId === userId)
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || new Date(b.updatedAt) - new Date(a.updatedAt));
+  const reminders = (db.workspaceReminders || [])
+    .filter((reminder) => reminder.userId === userId || reminder.createdBy === userId)
+    .sort((a, b) => String(a.dueAt || '').localeCompare(String(b.dueAt || '')));
+  const focusSessions = (db.focusSessions || [])
+    .filter((session) => session.userId === userId)
+    .sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+  const plans = (db.dayPlans || []).filter((plan) => plan.userId === userId);
+  const todayPlan = plans.find((plan) => plan.date === today) || emptyDayPlan(userId, today);
+  const tomorrowPlan = plans.find((plan) => plan.date === tomorrow) || emptyDayPlan(userId, tomorrow);
+  const runningFocus = runningFocusFor(db, userId);
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const weekStart = new Date(dayStart);
+  const weekday = weekStart.getDay() || 7;
+  weekStart.setDate(weekStart.getDate() - weekday + 1);
+  const openReminders = reminders.filter((reminder) => reminder.userId === userId && !reminder.done);
+  return {
+    notes,
+    reminders,
+    focusSessions: focusSessions.slice(0, 40),
+    todayPlan,
+    tomorrowPlan,
+    runningFocus: runningFocus
+      ? { ...runningFocus, elapsedMs: now - new Date(runningFocus.startedAt).getTime() }
+      : null,
+    focusTodayMs: focusMsFor(db, userId, dayStart.getTime(), now),
+    focusWeekMs: focusMsFor(db, userId, weekStart.getTime(), now),
+    dueReminders: openReminders.filter((reminder) => reminder.dueAt && new Date(reminder.dueAt).getTime() <= now).length,
+    openReminders: openReminders.length
+  };
 }
 
 export function taskTimeMs(db, taskId, now = Date.now()) {
