@@ -203,12 +203,18 @@ function CardBody({ card, study }) {
       </div>
     );
   }
+  const duas = card.duas || [card];
   return (
     <div className="daily-body">
-      <p className="daily-source">{card.school}</p>
-      <p className="daily-arabic" dir="rtl" lang="ar">{card.arabic}</p>
-      <p className="daily-translit">{card.transliteration}</p>
-      <p className="daily-translation">{card.translation}</p>
+      {duas.map((dua) => (
+        <section className="daily-dua" key={dua.id || dua.school}>
+          <p className="daily-source">{dua.school}</p>
+          <p className="daily-arabic" dir="rtl" lang="ar">{dua.arabic}</p>
+          <p className="daily-translit">{dua.transliteration}</p>
+          <p className="daily-translation">{dua.translation}</p>
+          {dua.source && <p className="daily-source">{dua.source}</p>}
+        </section>
+      ))}
     </div>
   );
 }

@@ -1270,6 +1270,14 @@ tr.clickable:hover { background: #1d242c; }
 .daily-surah-name { color: var(--amber); }
 .daily-translation, .daily-translit, .daily-note p, .daily-tafsir p { margin: 0; line-height: 1.5; }
 .daily-translit { font-style: italic; }
+.daily-dua {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
 .daily-tafsir, .daily-note {
   display: grid;
   gap: 6px;
