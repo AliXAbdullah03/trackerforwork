@@ -6,6 +6,7 @@ import QuickDesk from './QuickDesk.jsx';
 import AnalogClock from './AnalogClock.jsx';
 import FocusDock from './FocusDock.jsx';
 import NoteClip, { readPinnedNoteClip } from './NoteClip.jsx';
+import DailyCards from './DailyCards.jsx';
 import {
   classNames,
   formatClock,
@@ -68,6 +69,7 @@ export default function App() {
   const [deskRequest, setDeskRequest] = useState({ section: '', nonce: 0 });
   const [noteClipOpen, setNoteClipOpen] = useState(false);
   const [noteClipPinned, setNoteClipPinned] = useState(false);
+  const [dailyOpen, setDailyOpen] = useState(false);
   const noteClipPinnedRef = useRef(false);
   noteClipPinnedRef.current = noteClipPinned;
 
@@ -105,6 +107,23 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('tracker_nav_closed', navClosed ? '1' : '0');
   }, [navClosed]);
+
+  useEffect(() => {
+    if (!user) {
+      setDailyOpen(false);
+      return undefined;
+    }
+    let hour = Math.floor(Date.now() / 3_600_000);
+    setDailyOpen(true);
+    const id = setInterval(() => {
+      const next = Math.floor(Date.now() / 3_600_000);
+      if (next !== hour) {
+        hour = next;
+        setDailyOpen(true);
+      }
+    }, 15000);
+    return () => clearInterval(id);
+  }, [user?.id]);
 
   useEffect(() => {
     function syncFromHistory() {
@@ -314,6 +333,13 @@ export default function App() {
               </div>
             )}
             <button
+              className={classNames('btn btn-ghost', dailyOpen && 'active')}
+              aria-pressed={dailyOpen}
+              onClick={() => setDailyOpen(true)}
+            >
+              Daily
+            </button>
+            <button
               className={classNames('btn btn-ghost', noteClipOpen && 'active')}
               aria-pressed={noteClipOpen}
               onClick={() => setNoteClipOpen(true)}
@@ -404,6 +430,7 @@ export default function App() {
           <Settings user={user} meta={meta} onLogout={signOut} run={run} />
         )}
       </main>
+      <DailyCards open={dailyOpen} onClose={() => setDailyOpen(false)} />
       <NoteClip
         user={user}
         notes={data.workspace?.notes || []}

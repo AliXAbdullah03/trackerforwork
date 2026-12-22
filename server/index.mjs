@@ -20,6 +20,7 @@ import {
   UPDATE_TYPES,
   USERS
 } from './constants.mjs';
+import { currentHourKey, getDailyCards, getDailyStudy } from './dailyCards.mjs';
 import {
   addActivity,
   connectDb,
@@ -55,6 +56,7 @@ app.use(cookieParser());
 
 let requestChain = Promise.resolve();
 app.use((req, res, next) => {
+  if (req.path.startsWith('/api/daily-cards')) return next();
   const run = requestChain.then(
     () =>
       new Promise((resolve) => {
@@ -1400,6 +1402,23 @@ function formatDuration(ms) {
   if (m) return `${m}m`;
   return `${total}s`;
 }
+
+app.get('/api/daily-cards', requireAuth, async (_req, res, next) => {
+  try {
+    res.json(await getDailyCards(currentHourKey()));
+  } catch (err) {
+    console.error('Daily cards unavailable:', err.message);
+    res.status(502).json({ error: 'The daily cards could not be loaded.' });
+  }
+});
+
+app.get('/api/daily-cards/study', requireAuth, async (_req, res, next) => {
+  try {
+    res.json(await getDailyStudy(currentHourKey()));
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.use((err, _req, res, _next) => {
   console.error(err);
