@@ -1030,6 +1030,63 @@ tr.clickable:hover { background: #1d242c; }
   align-items: flex-start;
 }
 .reminder-row.due { background: rgba(226, 59, 59, 0.06); }
+.reminder-row > div:first-child { min-width: 0; }
+.reminder-row .tiny { overflow-wrap: anywhere; }
+.mention-field { position: relative; display: grid; gap: 6px; margin-bottom: 12px; }
+.mention-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mention-label label {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mention-at {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: #0e1216;
+  color: var(--amber);
+  font-family: "IBM Plex Mono", monospace;
+  font-weight: 700;
+}
+.mention-field input,
+.mention-field textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #0e1216;
+  padding: 10px 11px;
+  outline: none;
+  border-radius: var(--radius-sm);
+}
+.mention-field textarea { min-height: 92px; resize: vertical; }
+.mention-field input:focus,
+.mention-field textarea:focus { border-color: var(--amber); }
+.mention-menu {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  background: #12171c;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+}
+.mention-option:hover,
+.mention-option:focus { border-color: var(--amber-dim); background: #1a160c; }
+.mention-option b { display: block; }
+.mention-option small { color: var(--muted); }
 .row.space { justify-content: space-between; }
 .stack.tight { gap: 6px; }
 .warn-text { color: var(--red); }

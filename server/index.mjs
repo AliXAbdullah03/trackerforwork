@@ -1080,6 +1080,31 @@ function owned(list, id, userId) {
   return (list || []).find((item) => item.id === id && item.userId === userId) || null;
 }
 
+function reminderAccess(list, id, userId) {
+  return (list || []).find((item) => item.id === id && (item.userId === userId || item.createdBy === userId)) || null;
+}
+
+function mentionNames(user) {
+  return [user.shortName, user.username, user.name].filter(Boolean);
+}
+
+function mentionedUserIds(text, users) {
+  const source = String(text || '');
+  return (users || [])
+    .filter((user) => mentionNames(user).some((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|\\s)@${escaped}(?=\\s|$|[.,!?])`, 'i').test(source);
+    }))
+    .map((user) => user.id);
+}
+
+function reminderAssignees(db, actorId, body) {
+  const requested = Array.isArray(body?.assigneeIds) ? body.assigneeIds.map(String) : [];
+  const mentioned = mentionedUserIds(`${body?.title || ''} ${body?.notes || ''}`, db.users);
+  const ids = [...new Set([...requested, ...mentioned])].filter((id) => db.users.some((user) => user.id === id));
+  return ids.length ? ids : [actorId];
+}
+
 function cleanTags(value) {
   const raw = Array.isArray(value) ? value : String(value || '').split(',');
   return [...new Set(raw.map((tag) => String(tag || '').trim()).filter(Boolean))].slice(0, 8);
@@ -1160,20 +1185,24 @@ app.post('/api/workspace/reminders', requireAuth, async (req, res, next) => {
     }
     if (!Array.isArray(req.db.workspaceReminders)) req.db.workspaceReminders = [];
     const stamp = nowIso();
-    const reminder = {
+    const notes = String(req.body?.notes || '').trim();
+    const assignees = reminderAssignees(req.db, req.user.id, { ...req.body, title, notes });
+    const reminders = assignees.map((userId) => ({
       id: crypto.randomUUID(),
-      userId: req.user.id,
+      userId,
+      createdBy: req.user.id,
+      createdByName: req.user.shortName || req.user.name,
       title,
-      notes: String(req.body?.notes || '').trim(),
+      notes,
       dueAt: new Date(dueAt).toISOString(),
       done: false,
       doneAt: '',
       createdAt: stamp,
       updatedAt: stamp
-    };
-    req.db.workspaceReminders.push(reminder);
+    }));
+    req.db.workspaceReminders.push(...reminders);
     await saveDb(req.db);
-    res.json({ reminder, workspace: workspaceFor(req.db, req.user.id) });
+    res.json({ reminder: reminders[0], reminders, workspace: workspaceFor(req.db, req.user.id) });
   } catch (err) {
     next(err);
   }
@@ -1181,7 +1210,7 @@ app.post('/api/workspace/reminders', requireAuth, async (req, res, next) => {
 
 app.patch('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
   try {
-    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
     if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
     if (req.body?.title !== undefined) {
       const title = String(req.body.title || '').trim();
@@ -1210,7 +1239,7 @@ app.patch('/api/workspace/reminders/:id', requireAuth, async (req, res, next) =>
 
 app.post('/api/workspace/reminders/:id/snooze', requireAuth, async (req, res, next) => {
   try {
-    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
     if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
     const minutes = Number(req.body?.minutes);
     const until = String(req.body?.until || '').trim();
@@ -1231,7 +1260,7 @@ app.post('/api/workspace/reminders/:id/snooze', requireAuth, async (req, res, ne
 
 app.delete('/api/workspace/reminders/:id', requireAuth, async (req, res, next) => {
   try {
-    const reminder = owned(req.db.workspaceReminders, req.params.id, req.user.id);
+    const reminder = reminderAccess(req.db.workspaceReminders, req.params.id, req.user.id);
     if (!reminder) return res.status(404).json({ error: 'Reminder not found.' });
     req.db.workspaceReminders = req.db.workspaceReminders.filter((item) => item.id !== reminder.id);
     await saveDb(req.db);

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { classNames, formatClock, formatDate, formatDateTime, formatDuration, todayStamp } from './utils.js';
+import MentionField from './MentionField.jsx';
+import { mentionedUserIds, reminderAudience } from './mentions.js';
 
 const TABS = [
   ['today', 'Today'],
@@ -124,17 +126,17 @@ export default function Workspace({ user, data, now, run, startTab = 'today', on
         <NotesPanel notes={workspace.notes || []} run={run} onClose={() => setNotesOpen(false)} />
       ) : (
         <>
-          {tab === 'today' && <TodayPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} onTab={changeTab} onOpenNotes={() => setNotesOpen(true)} />}
+          {tab === 'today' && <TodayPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} onTab={changeTab} onOpenNotes={() => setNotesOpen(true)} user={user} users={data.users || []} />}
           {tab === 'focus' && <FocusPanel workspace={workspace} focusTotals={focusTotals} now={now} run={run} />}
           {tab === 'tomorrow' && <PlanPanel title="Tomorrow notes" date={tomorrowStamp()} plan={workspace.tomorrowPlan} run={run} hint="Write what you need to remember for tomorrow. This becomes today’s plan after midnight." />}
-          {tab === 'reminders' && <RemindersPanel reminders={workspace.reminders || []} now={now} run={run} />}
+          {tab === 'reminders' && <RemindersPanel reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
         </>
       )}
     </div>
   );
 }
 
-function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes }) {
+function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes, user, users }) {
   const due = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'due');
   const upcoming = (workspace.reminders || []).filter((item) => reminderState(item, now) === 'upcoming').slice(0, 5);
   const pinned = (workspace.notes || []).filter((note) => note.pinned).slice(0, 4);
@@ -164,13 +166,13 @@ function TodayPanel({ workspace, focusTotals, now, run, onTab, onOpenNotes }) {
             <button className="btn btn-ghost" onClick={() => onTab('reminders')}>Manage</button>
           </div>
           {due.length ? due.map((reminder) => (
-            <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} />
+            <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />
           )) : <div className="empty">Nothing is due right now.</div>}
         </div>
         <div className="card">
           <h3>Coming up</h3>
           {upcoming.length ? upcoming.map((reminder) => (
-            <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} />
+            <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />
           )) : <div className="empty">No upcoming reminders.</div>}
         </div>
         <div className="card">
@@ -429,7 +431,7 @@ function PlanPanel({ title, date, plan, run, hint }) {
   );
 }
 
-function RemindersPanel({ reminders, now, run }) {
+function RemindersPanel({ reminders, now, run, user, users }) {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [dueAt, setDueAt] = useState(defaultReminderValue);
@@ -441,22 +443,35 @@ function RemindersPanel({ reminders, now, run }) {
     <div className="grid two">
       <div className="card">
         <h3>New reminder</h3>
-        <div className="field">
-          <label>Title</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Call the client, send invoice…" />
-        </div>
+        <MentionField
+          label="Title"
+          value={title}
+          onChange={setTitle}
+          users={users}
+          placeholder="Call the client, send invoice… @Issam"
+          hint
+        />
         <div className="field">
           <label>When</label>
           <input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
         </div>
-        <div className="field">
-          <label>Notes</label>
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional details" />
-        </div>
+        <MentionField
+          label="Notes"
+          value={notes}
+          onChange={setNotes}
+          users={users}
+          placeholder="Optional details. Type @ to mention someone."
+          multiline
+        />
         <button
           className="btn btn-primary"
           onClick={() => run(async () => {
-            await api.createReminder({ title, notes, dueAt: new Date(dueAt).toISOString() });
+            await api.createReminder({
+              title,
+              notes,
+              dueAt: new Date(dueAt).toISOString(),
+              assigneeIds: mentionedUserIds(`${title} ${notes}`, users)
+            });
             setTitle('');
             setNotes('');
             setDueAt(defaultReminderValue());
@@ -468,28 +483,29 @@ function RemindersPanel({ reminders, now, run }) {
       <div className="stack">
         <div className="card">
           <h3>Due now</h3>
-          {due.length ? due.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} />) : <div className="empty">No reminders due.</div>}
+          {due.length ? due.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No reminders due.</div>}
         </div>
         <div className="card">
           <h3>Upcoming</h3>
-          {upcoming.length ? upcoming.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} />) : <div className="empty">No upcoming reminders.</div>}
+          {upcoming.length ? upcoming.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No upcoming reminders.</div>}
         </div>
         <div className="card">
           <h3>Done</h3>
-          {done.length ? done.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} />) : <div className="empty">No completed reminders.</div>}
+          {done.length ? done.map((reminder) => <ReminderRow key={reminder.id} reminder={reminder} now={now} run={run} user={user} users={users} />) : <div className="empty">No completed reminders.</div>}
         </div>
       </div>
     </div>
   );
 }
 
-function ReminderRow({ reminder, now, run }) {
+function ReminderRow({ reminder, now, run, user, users }) {
   const state = reminderState(reminder, now);
+  const audience = reminderAudience(reminder, user?.id, users);
   return (
     <div className={classNames('reminder-row', state)}>
       <div>
         <b>{reminder.title}</b>
-        <div className="tiny">{formatDateTime(reminder.dueAt)}</div>
+        <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}</div>
         {reminder.notes && <p>{reminder.notes}</p>}
       </div>
       <div className="row">

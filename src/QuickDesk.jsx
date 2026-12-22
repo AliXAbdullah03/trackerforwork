@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { classNames, formatClock, formatDateTime, formatDuration, todayStamp } from './utils.js';
+import MentionField from './MentionField.jsx';
+import { mentionedUserIds, reminderAudience } from './mentions.js';
 
 const SECTIONS = [
   ['notes', 'Notes'],
@@ -103,7 +105,7 @@ export default function QuickDesk({ user, data, now, run, onOpenWorkspace }) {
               ))}
             </div>
             {section === 'notes' && <QuickNotes notes={workspace.notes || []} run={run} />}
-            {section === 'reminders' && <QuickReminders reminders={workspace.reminders || []} now={now} run={run} />}
+            {section === 'reminders' && <QuickReminders reminders={workspace.reminders || []} now={now} run={run} user={user} users={data.users || []} />}
             {section === 'focus' && <QuickFocus workspace={workspace} now={now} run={run} />}
             {section === 'tomorrow' && <QuickTomorrow plan={workspace.tomorrowPlan} run={run} />}
           </div>
@@ -171,7 +173,7 @@ function QuickNotes({ notes, run }) {
   );
 }
 
-function QuickReminders({ reminders, now, run }) {
+function QuickReminders({ reminders, now, run, user, users }) {
   const [title, setTitle] = useState('');
   const [dueAt, setDueAt] = useState(defaultReminderValue);
   const open = reminders.filter((item) => !item.done);
@@ -181,11 +183,12 @@ function QuickReminders({ reminders, now, run }) {
       <div className="quick-desk-list">
         {open.map((reminder) => {
           const due = reminder.dueAt && new Date(reminder.dueAt).getTime() <= now;
+          const audience = reminderAudience(reminder, user?.id, users);
           return (
             <div key={reminder.id} className={classNames('quick-reminder', due && 'due')}>
               <div>
                 <b>{reminder.title}</b>
-                <div className="tiny">{formatDateTime(reminder.dueAt)}</div>
+                <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}</div>
               </div>
               <div className="row">
                 <button className="btn btn-primary" onClick={() => run(() => api.updateReminder(reminder.id, { done: true }))}>Done</button>
@@ -197,10 +200,14 @@ function QuickReminders({ reminders, now, run }) {
         {!open.length && <div className="empty">No open reminders.</div>}
       </div>
       <div className="quick-desk-use">
-        <div className="field">
-          <label>New reminder</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Call finance, send pack…" />
-        </div>
+        <MentionField
+          label="New reminder"
+          value={title}
+          onChange={setTitle}
+          users={users}
+          placeholder="Call finance, send pack… @Ali"
+          hint
+        />
         <div className="field">
           <label>When</label>
           <input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
@@ -208,7 +215,11 @@ function QuickReminders({ reminders, now, run }) {
         <button
           className="btn btn-primary"
           onClick={() => run(async () => {
-            await api.createReminder({ title, dueAt: new Date(dueAt).toISOString() });
+            await api.createReminder({
+              title,
+              dueAt: new Date(dueAt).toISOString(),
+              assigneeIds: mentionedUserIds(title, users)
+            });
             setTitle('');
             setDueAt(defaultReminderValue());
           })}

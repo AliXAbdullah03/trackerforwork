@@ -294,7 +294,7 @@ export function workspaceFor(db, userId, now = Date.now()) {
     .filter((note) => note.userId === userId)
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || new Date(b.updatedAt) - new Date(a.updatedAt));
   const reminders = (db.workspaceReminders || [])
-    .filter((reminder) => reminder.userId === userId)
+    .filter((reminder) => reminder.userId === userId || reminder.createdBy === userId)
     .sort((a, b) => String(a.dueAt || '').localeCompare(String(b.dueAt || '')));
   const focusSessions = (db.focusSessions || [])
     .filter((session) => session.userId === userId)
@@ -308,7 +308,7 @@ export function workspaceFor(db, userId, now = Date.now()) {
   const weekStart = new Date(dayStart);
   const weekday = weekStart.getDay() || 7;
   weekStart.setDate(weekStart.getDate() - weekday + 1);
-  const openReminders = reminders.filter((reminder) => !reminder.done);
+  const openReminders = reminders.filter((reminder) => reminder.userId === userId && !reminder.done);
   return {
     notes,
     reminders,
