@@ -346,12 +346,15 @@ function ReminderRow({ reminder, now, run, user, users }) {
   const audience = reminderAudience(reminder, user?.id, users);
   return (
     <div className={classNames('reminder-row', state)}>
-      <div>
+      <div className="reminder-copy">
         <b>{reminder.title}</b>
-        <div className="tiny">{formatDateTime(reminder.dueAt)}{audience ? ` · ${audience}` : ''}</div>
+        <div className="reminder-meta">
+          <span>{formatDateTime(reminder.dueAt)}</span>
+          {audience && <span>{audience}</span>}
+        </div>
         {reminder.notes && <p>{reminder.notes}</p>}
       </div>
-      <div className="row">
+      <div className="reminder-actions">
         {!reminder.done && (
           <>
             <button className="btn btn-primary" onClick={() => run(() => api.updateReminder(reminder.id, { done: true }))}>Done</button>

@@ -1024,14 +1024,48 @@ tr.clickable:hover { background: #1d242c; }
   padding: 10px 11px;
 }
 .reminder-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: flex-start;
+  display: grid;
+  gap: 8px;
+  align-items: start;
 }
-.reminder-row.due { background: rgba(226, 59, 59, 0.06); }
-.reminder-row > div:first-child { min-width: 0; }
-.reminder-row .tiny { overflow-wrap: anywhere; }
+.reminder-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+.reminder-row.due {
+  margin: 0 -6px;
+  padding: 10px 8px;
+  border-bottom-color: transparent;
+  border-radius: var(--radius-sm);
+  background: rgba(226, 59, 59, 0.06);
+}
+.reminder-copy { min-width: 0; }
+.reminder-copy b {
+  display: block;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.reminder-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.reminder-meta span + span::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--line-strong);
+}
+.reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reminder-actions .btn {
+  padding: 7px 10px;
+  white-space: nowrap;
+}
 .mention-field { position: relative; display: grid; gap: 6px; margin-bottom: 12px; }
 .mention-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .mention-label label {
@@ -1260,8 +1294,7 @@ tr.clickable:hover { background: #1d242c; }
 @media (max-width: 720px) {
   .login-hero { padding: 28px; }
   .login-hero h1 { font-size: 48px; }
-  .stats, .split, .user-pick, .module-row, .module-add, .reminder-row { grid-template-columns: 1fr; }
-  .reminder-row { display: grid; }
+  .stats, .split, .user-pick, .module-row, .module-add { grid-template-columns: 1fr; }
   .main { padding: 14px; }
   .quick-desk-roll { width: calc(100% - 8px); }
   .topbar { grid-template-columns: 1fr; align-items: stretch; padding-top: 32px; }
